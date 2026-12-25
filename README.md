@@ -29,3 +29,16 @@ If two laptops edit the same entry before syncing, the later edit wins.
 
 Data is stored in `%APPDATA%\stall-camp-tracker\data.json`, with daily copies in `backups`.
 Use **Settings > Save backup** to keep a copy on a pen drive.
+
+## Never put real data in this repository
+
+This repository is public. Never add, commit or upload:
+
+- app data or backups (`data.json`, backup `.json` files)
+- Excel or CSV exports, receipts or screenshots showing real entries
+- names, phone numbers or email addresses of family or customers
+- passwords, the `firebaseConfig` block or `sync-settings.json`
+- your real security rules (keep the example emails in `firestore.rules`)
+
+Run `git status` before every commit and check each file listed.
+If something private is pushed, deleting it in a later commit is not enough, because it stays in the history.
