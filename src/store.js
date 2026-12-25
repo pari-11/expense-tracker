@@ -22,6 +22,22 @@ class Store {
     this.dailyBackup();
   }
 
+  // Switch to another folder. Entries already there are combined with these; newest edit wins.
+  // The files in the old folder are left as they are.
+  moveTo(dir) {
+    if (path.resolve(dir).toLowerCase() === path.resolve(this.dir).toLowerCase()) return;
+    const next = new Store(dir);
+    if (next.loadError) throw new Error('That folder has a data file that cannot be read. Choose another folder.');
+    const records = { ...next.data.records };
+    for (const r of Object.values(this.data.records)) {
+      if (!records[r.id] || records[r.id].updatedAt < r.updatedAt) records[r.id] = r;
+    }
+    for (const r of Object.values(records)) r.dirty = true;
+    next.data = { records, cursor: null, projectId: this.data.projectId };
+    next.save();
+    Object.assign(this, { dir: next.dir, file: next.file, backupDir: next.backupDir, data: next.data, loadError: undefined });
+  }
+
   save() {
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.data));

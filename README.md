@@ -27,7 +27,9 @@ If two laptops edit the same entry before syncing, the later edit wins.
 
 ## Data
 
-Data is stored in `%APPDATA%\stall-camp-tracker\data.json`, with daily copies in `backups`.
+Data is stored in `D:\expense-tracker-data\data.json`, or in `%APPDATA%\stall-camp-tracker` on a
+laptop without a D: drive, with daily copies in `backups`. Settings shows the folder in use and lets you change it; the old files are left where they were.
+Do not point two laptops at one shared folder; use Firebase sync for that.
 Use **Settings > Save backup** to keep a copy on a pen drive.
 
 ## Never put real data in this repository

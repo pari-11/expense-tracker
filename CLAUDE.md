@@ -4,7 +4,7 @@
 
 Never write, stage, commit, push or paste into a PR or issue:
 
-- app data or backups (`data.json`, backup `.json` files, anything from `%APPDATA%\stall-camp-tracker`)
+- app data or backups (`data.json`, backup `.json` files, anything from `%APPDATA%\stall-camp-tracker` or `D:\expense-tracker-data` (or any folder picked in Settings))
 - Excel or CSV exports, receipts, or screenshots showing real entries
 - names, phone numbers or email addresses of the family or customers
 - passwords, tokens, OAuth client secrets, the `firebaseConfig` block or `sync-settings.json`
@@ -19,3 +19,15 @@ Before every commit:
 Tests use made-up data in temporary folders. Do not open or copy the real app data to build tests or examples.
 
 If something private has already been pushed, say so at once. Deleting it in a new commit does not remove it from history.
+
+## Project notes
+
+Windows desktop app (Electron) for a family's stall and summer camp accounts. Used by non-developers.
+
+- One tab per event (expenses, income, kits) plus a read-only Overview. Each event's data is separate.
+- Local JSON file is the main copy; optional Firebase sync (`src/sync.js`, REST, no SDK).
+- Left out for now by choice: leads and contacts, importing from files or Google Sheets.
+- Open: Firebase project not set up yet, so sync is untested against real Firebase.
+- Open: whether to replace email/password login with Sign in with Google (not decided).
+- The owner likes to agree on a change before it is built.
+- Test: `npm test`; `node test/ui.js <screenshot folder>`. Build: `npm run dist` (close the app first).

@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const Store = require('../src/store');
+const dataDir = require('../src/datadir');
 const { Sync, parseConfig } = require('../src/sync');
 const Calc = require('../renderer/calc');
 const { buildWorkbook } = require('../src/export');
@@ -74,6 +75,24 @@ test('totals, kit stock, restore and reload', async () => {
   const book = await buildWorkbook(s.live(), { eventIds: [ev], from: '', to: '' });
   assert.deepEqual(book.worksheets.map(w => w.name), ['Summary', 'Expenses', 'Income', 'Kits']);
   assert.ok((await book.xlsx.writeBuffer()).byteLength > 0);
+});
+
+test('data folder: copies old data once, falls back without the drive', () => {
+  const old = tmp(); old.put({ type: 'event', data: { name: 'x' } });
+  const target = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'trk-d-')), 'data');
+  assert.equal(dataDir(old.dir, target), target);
+  assert.equal(new Store(target).live().length, 1);
+  assert.equal(dataDir(old.dir, path.join(old.file, 'nope')), old.dir);
+});
+
+test('changing folder keeps entries from both places', () => {
+  const a = tmp(); a.put({ type: 'event', data: { name: 'here' } });
+  const b = tmp(); b.put({ type: 'event', data: { name: 'there' } });
+  const oldDir = a.dir;
+  a.moveTo(b.dir);
+  assert.equal(a.dir, b.dir);
+  assert.deepEqual(new Store(b.dir).live().map(r => r.data.name).sort(), ['here', 'there']);
+  assert.equal(new Store(oldDir).live().length, 1);
 });
 
 test('reads a pasted firebase config', () => {

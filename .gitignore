@@ -6,3 +6,6 @@ dist/
 data.json
 tracker-backup-*.json
 sync-settings.json
+backups/
+expense-tracker-data/
+data-folder.txt

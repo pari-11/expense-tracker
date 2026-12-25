@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, safeStorage, Menu } = require('elec
 const fs = require('fs');
 const path = require('path');
 const Store = require('./src/store');
+const dataDir = require('./src/datadir');
 const { Sync } = require('./src/sync');
 const { buildWorkbook } = require('./src/export');
 
@@ -39,13 +40,29 @@ async function syncNow() {
 }
 
 app.whenReady().then(() => {
-  store = new Store(app.getPath('userData'));
+  const own = app.getPath('userData');
+  const choice = path.join(own, 'data-folder.txt'); // the folder picked in Settings
+  const startFolder = () => {
+    // Tests point TRACKER_DATA_DIR at a temporary folder and must stay inside it.
+    if (process.env.TRACKER_DATA_DIR) return own;
+    if (!fs.existsSync(choice)) return dataDir(own);
+    const picked = fs.readFileSync(choice, 'utf8').trim();
+    if (fs.existsSync(picked)) return picked;
+    const answer = dialog.showMessageBoxSync({
+      type: 'warning', buttons: ['Close the app', 'Use the default folder'], defaultId: 0, cancelId: 0,
+      message: 'Your data folder cannot be found', detail: picked + '\n\nIf it is on a pen drive, plug it in and open the app again.'
+    });
+    return answer === 1 ? dataDir(own) : null;
+  };
+  const folder = startFolder();
+  if (!folder) return app.quit();
+  store = new Store(folder);
   const settings = settingsFile();
   sync = new Sync(store, settings, status => send('status', status));
 
   const state = () => {
     const s = settings.get();
-    return { records: store.live(), status: sync.status, account: s.refreshToken ? s.email : null, loadError: store.loadError || null };
+    return { records: store.live(), status: sync.status, account: s.refreshToken ? s.email : null, loadError: store.loadError || null, dataDir: store.dir };
   };
 
   ipcMain.handle('state', state);
@@ -54,6 +71,22 @@ app.whenReady().then(() => {
   ipcMain.handle('signIn', async (_e, { config, email, password }) => {
     await sync.signIn(config, email, password);
     await syncNow();
+  });
+  ipcMain.handle('changeFolder', async () => {
+    const { filePaths } = await dialog.showOpenDialog(win, {
+      title: 'Choose where to store your data', defaultPath: store.dir, properties: ['openDirectory', 'createDirectory']
+    });
+    if (!filePaths.length) return null;
+    let target = filePaths[0];
+    // Keep our files together in their own folder.
+    if (!fs.existsSync(path.join(target, 'data.json')) && path.basename(target) !== 'expense-tracker-data') {
+      target = path.join(target, 'expense-tracker-data');
+    }
+    await sync.running;
+    store.moveTo(target);
+    fs.writeFileSync(choice, target);
+    syncSoon();
+    return target;
   });
   ipcMain.handle('signOut', () => sync.signOut());
   ipcMain.handle('syncNow', () => syncNow());

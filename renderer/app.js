@@ -194,7 +194,13 @@ function openSettings() {
       input({ name: 'password', label: 'Password', kind: 'password' })];
   const act = (label, fn) => h('button', { type: 'button', onclick: () => fn().catch(fail) }, label);
   openModal('Settings', [
-    h('h2', {}, 'Sync'), ...sync, h('hr'), h('h2', {}, 'Backup'),
+    h('h2', {}, 'Sync'), ...sync, h('hr'), h('h2', {}, 'Where data is stored'),
+    h('p', { class: 'hint' }, S.dataDir),
+    h('div', { class: 'bar' }, act('Change folder…', async () => {
+      const dir = await window.api.changeFolder();
+      if (dir) { await refresh(); openSettings(); toast('Data is now stored in ' + dir); }
+    })),
+    h('hr'), h('h2', {}, 'Backup'),
     h('p', { class: 'hint' }, 'A copy is saved on this laptop each day. Save one to a pen drive now and then too.'),
     h('div', { class: 'bar' },
       act('Save backup…', async () => { const p = await window.api.backup(); if (p) toast('Backup saved'); }),
