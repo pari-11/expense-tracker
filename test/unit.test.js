@@ -6,6 +6,7 @@ const path = require('path');
 const Store = require('../src/store');
 const dataDir = require('../src/datadir');
 const { Sync, parseConfig } = require('../src/sync');
+const { googleIdToken } = require('../src/google');
 const Calc = require('../renderer/calc');
 const { buildWorkbook } = require('../src/export');
 
@@ -17,7 +18,7 @@ function fakeCloud() {
   let clock = 0;
   return async (url, opts) => {
     const ok = body => ({ ok: true, status: 200, json: async () => body });
-    if (url.includes('signInWithPassword')) return ok({ idToken: 't', refreshToken: 'r', expiresIn: '3600' });
+    if (url.includes('signInWithIdp')) return ok({ idToken: 't', refreshToken: 'r', expiresIn: '3600', email: 'a@example.com' });
     const body = JSON.parse(opts.body);
     if (url.endsWith(':commit')) {
       const at = new Date(++clock * 1000).toISOString();
@@ -35,7 +36,7 @@ const laptop = async cloud => {
   const store = tmp();
   let saved = {};
   const sync = new Sync(store, { get: () => saved, set: p => { saved = { ...saved, ...p }; } }, () => {}, cloud);
-  await sync.signIn('apiKey: "k", projectId: "demo-x"', 'a@b.c', 'pw');
+  await sync.signIn({ config: 'apiKey: "k", projectId: "demo-x"', clientId: 'id', clientSecret: 'secret' }, async () => 'google-token');
   return { store, sync };
 };
 
@@ -98,4 +99,32 @@ test('changing folder keeps entries from both places', () => {
 test('reads a pasted firebase config', () => {
   assert.deepEqual(parseConfig('const firebaseConfig = {\n apiKey: "AIzaX",\n projectId: "my-stall",\n};'), { apiKey: 'AIzaX', projectId: 'my-stall' });
   assert.throws(() => parseConfig('hello'));
+});
+
+test('google sign-in accepts only its own reply and returns the token', async () => {
+  let sent;
+  const token = await googleIdToken({
+    clientId: 'id', clientSecret: 'secret',
+    open: async url => {
+      const q = new URL(url).searchParams;
+      assert.equal((await fetch(`${q.get('redirect_uri')}/?code=bad&state=wrong`)).status, 404);
+      await fetch(`${q.get('redirect_uri')}/?code=good&state=${q.get('state')}`);
+    },
+    fetchFn: async (_url, opts) => {
+      sent = new URLSearchParams(opts.body);
+      return { ok: true, json: async () => ({ id_token: 'google-token' }) };
+    }
+  });
+  assert.equal(token, 'google-token');
+  assert.equal(sent.get('code'), 'good');
+});
+
+test('google sign-in reports a cancel', async () => {
+  await assert.rejects(googleIdToken({
+    clientId: 'id', clientSecret: 'secret',
+    open: async url => {
+      const q = new URL(url).searchParams;
+      await fetch(`${q.get('redirect_uri')}/?error=access_denied&state=${q.get('state')}`);
+    }
+  }), /cancelled/);
 });

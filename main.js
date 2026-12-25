@@ -1,9 +1,10 @@
-const { app, BrowserWindow, ipcMain, dialog, safeStorage, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, safeStorage, Menu, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const Store = require('./src/store');
 const dataDir = require('./src/datadir');
 const { Sync } = require('./src/sync');
+const { googleIdToken } = require('./src/google');
 const { buildWorkbook } = require('./src/export');
 
 if (process.env.TRACKER_DATA_DIR) app.setPath('userData', process.env.TRACKER_DATA_DIR);
@@ -62,14 +63,14 @@ app.whenReady().then(() => {
 
   const state = () => {
     const s = settings.get();
-    return { records: store.live(), status: sync.status, account: s.refreshToken ? s.email : null, loadError: store.loadError || null, dataDir: store.dir };
+    return { records: store.live(), status: sync.status, account: s.refreshToken ? s.email : null, syncSetUp: !!(s.apiKey && s.clientId), loadError: store.loadError || null, dataDir: store.dir };
   };
 
   ipcMain.handle('state', state);
   ipcMain.handle('put', (_e, rec) => { const id = store.put(rec); syncSoon(); return id; });
   ipcMain.handle('remove', (_e, id) => { store.remove(id); syncSoon(); });
-  ipcMain.handle('signIn', async (_e, { config, email, password }) => {
-    await sync.signIn(config, email, password);
+  ipcMain.handle('signIn', async (_e, boxes) => {
+    await sync.signIn(boxes, keys => googleIdToken({ ...keys, open: url => shell.openExternal(url) }));
     await syncNow();
   });
   ipcMain.handle('changeFolder', async () => {

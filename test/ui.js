@@ -17,6 +17,7 @@ const path = require('path');
   const fill = (name, v) => page.locator(`dialog [name="${name}"]`).fill(v);
   const closed = () => page.locator('dialog').waitFor({ state: 'hidden', timeout: 5000 }).catch(async e => { await page.screenshot({ path: path.join(out, 'fail.png') }); console.log('dialog text:', await page.locator('dialog').innerText(), errors); throw e; });
 
+  await click('+ New'); await page.locator('dialog button.close').click(); await closed();
   await click('+ New'); await fill('name', 'Robotics Stall'); await click('Create'); await closed();
   await click('Kits'); await click('+ Add kit');
   await fill('name', 'Line follower'); await fill('cost', '200'); await fill('price', '350'); await fill('built', '10'); await click('Save'); await closed();

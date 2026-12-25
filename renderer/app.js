@@ -47,18 +47,22 @@ function openModal(title, body, submitText, onSubmit) {
       e.preventDefault();
       try {
         await onSubmit(form);
-        modal.close();
+        if (form.isConnected) modal.close();
         await refresh();
       } catch (err) {
         error.textContent = err.message.replace(/^Error invoking remote method '\w+': (Error: )?/, '');
       }
     }
-  }, h('h2', {}, title), body, error,
+  }, h('button', { type: 'button', class: 'close', 'aria-label': 'Close', title: 'Close', onclick: () => modal.close() }, '×'),
+    h('h2', {}, title), body, error,
     h('div', { class: 'actions' },
       h('button', { type: 'button', onclick: () => modal.close() }, onSubmit ? 'Cancel' : 'Close'),
       onSubmit && h('button', { class: 'primary' }, submitText)));
   modal.replaceChildren(form);
   if (!modal.open) modal.showModal();
+  // Start typing in the first field, not on the close button.
+  const first = form.querySelector('input, select, textarea');
+  if (first) first.focus();
 }
 
 const confirmBox = (title, text, action) => openModal(title, h('p', {}, text), 'Delete', action);
@@ -188,10 +192,12 @@ function openSettings() {
       h('div', { class: 'bar' },
         h('button', { type: 'button', onclick: async () => { await window.api.syncNow(); await refresh(); openSettings(); } }, 'Sync now'),
         h('button', { type: 'button', onclick: async () => { await window.api.signOut(); await refresh(); openSettings(); } }, 'Sign out'))]
-    : [h('p', { class: 'hint' }, 'To share data between two laptops, paste your Firebase config and sign in. The app works without this.'),
+    : [h('p', { class: 'hint' }, S.syncSetUp
+      ? 'Press "Sign in with Google". Your browser opens to pick the account. Fill these boxes only to change the setup.'
+      : 'To share data between two laptops, fill these in and sign in with Google. The app works without this.'),
       input({ name: 'config', label: 'Firebase config (paste the whole block)', kind: 'area' }),
-      input({ name: 'email', label: 'Email', kind: 'email' }),
-      input({ name: 'password', label: 'Password', kind: 'password' })];
+      input({ name: 'clientId', label: 'Google client ID' }),
+      input({ name: 'clientSecret', label: 'Google client secret', kind: 'password' })];
   const act = (label, fn) => h('button', { type: 'button', onclick: () => fn().catch(fail) }, label);
   openModal('Settings', [
     h('h2', {}, 'Sync'), ...sync, h('hr'), h('h2', {}, 'Where data is stored'),
@@ -208,9 +214,10 @@ function openSettings() {
         const n = await window.api.restore();
         if (n != null) { await refresh(); toast(`${n} missing entries brought back`); }
       }))
-  ], 'Sign in', S.account ? null : async form => {
+  ], 'Sign in with Google', S.account ? null : async form => {
     const get = n => form.elements.namedItem(n).value.trim();
-    await window.api.signIn({ config: get('config'), email: get('email').toLowerCase(), password: form.elements.namedItem('password').value });
+    toast('Finish signing in in your browser.');
+    await window.api.signIn({ config: get('config'), clientId: get('clientId'), clientSecret: get('clientSecret') });
     const after = await window.api.state();
     if (after.status.state === 'error') toast(after.status.message);
   });

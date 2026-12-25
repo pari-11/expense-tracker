@@ -27,7 +27,7 @@ Windows desktop app (Electron) for a family's stall and summer camp accounts. Us
 - One tab per event (expenses, income, kits) plus a read-only Overview. Each event's data is separate.
 - Local JSON file is the main copy; optional Firebase sync (`src/sync.js`, REST, no SDK).
 - Left out for now by choice: leads and contacts, importing from files or Google Sheets.
-- Open: Firebase project not set up yet, so sync is untested against real Firebase.
-- Open: whether to replace email/password login with Sign in with Google (not decided).
+- Sync uses Sign in with Google only (`src/google.js`); each laptop needs the config block, client ID and client secret in Settings.
+- Open: sync between two laptops is not yet checked.
 - The owner likes to agree on a change before it is built.
 - Test: `npm test`; `node test/ui.js <screenshot folder>`. Build: `npm run dist` (close the app first).

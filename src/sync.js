@@ -1,5 +1,5 @@
-// Firebase sync over the REST API (email/password login + Firestore).
-const AUTH = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=';
+// Firebase sync over the REST API (Google sign-in + Firestore).
+const AUTH = 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=';
 const TOKEN = 'https://securetoken.googleapis.com/v1/token?key=';
 
 function parseConfig(text) {
@@ -59,14 +59,26 @@ class Sync {
     return body;
   }
 
-  async signIn(configText, email, password) {
-    const { apiKey, projectId } = parseConfig(configText);
+  // Blank boxes mean "use what was saved last time". getGoogleToken runs the browser sign-in.
+  async signIn({ config, clientId, clientSecret }, getGoogleToken) {
+    const saved = this.settings.get();
+    const { apiKey, projectId } = config ? parseConfig(config) : saved;
+    clientId = clientId || saved.clientId;
+    clientSecret = clientSecret || saved.clientSecret;
+    if (!apiKey || !projectId || !clientId || !clientSecret) {
+      throw new Error('Fill in the Firebase config, client ID and client secret.');
+    }
+    const googleToken = await getGoogleToken({ clientId, clientSecret });
     const body = await this.call(AUTH + encodeURIComponent(apiKey), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password, returnSecureToken: true })
+      body: JSON.stringify({
+        postBody: new URLSearchParams({ id_token: googleToken, providerId: 'google.com' }).toString(),
+        requestUri: 'http://localhost',
+        returnSecureToken: true
+      })
     });
-    this.settings.set({ apiKey, projectId, email, refreshToken: body.refreshToken });
+    this.settings.set({ apiKey, projectId, clientId, clientSecret, email: body.email, refreshToken: body.refreshToken });
     this.idToken = body.idToken;
     this.expires = Date.now() + (Number(body.expiresIn) - 60) * 1000;
     // A different project has none of this data yet, so send everything.
@@ -153,7 +165,7 @@ class Sync {
         this.settings.set({ refreshToken: null });
         return this.setStatus('error', 'Please sign in again in Settings.');
       }
-      if (e.status === 403) return this.setStatus('error', 'Firebase refused access. Check the security rules.');
+      if (e.status === 403) return this.setStatus('error', 'Firebase refused access. Check that your Google email is in the security rules.');
       if (!e.status) return this.setStatus('offline', 'No internet. Changes are saved here and will sync later.');
       this.setStatus('error', e.message);
     }
