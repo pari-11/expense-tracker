@@ -1,0 +1,25 @@
+# Every push to main is tested, built and published. Installed apps update themselves from it.
+name: Release
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'firestore.rules']
+permissions:
+  contents: write
+concurrency: release
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      # A higher number each time, so installed apps see it as newer.
+      - run: npm version 1.0.${{ github.run_number }} --no-git-tag-version
+      - run: npx electron-builder --win --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

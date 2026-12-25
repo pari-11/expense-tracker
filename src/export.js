@@ -3,21 +3,24 @@ const Calc = require('../renderer/calc');
 
 async function buildWorkbook(records, { eventIds, from, to }) {
   const book = new ExcelJS.Workbook();
-  const events = records.filter(r => r.type === 'event' && eventIds.includes(r.id));
+  // The Classes tab is not a stored event.
+  const classes = { id: 'classes', type: 'event', data: { name: 'Classes', kind: 'Classes' } };
+  const events = [classes, ...records.filter(r => r.type === 'event')].filter(r => eventIds.includes(r.id));
   const nameOf = id => (events.find(e => e.id === id) || { data: {} }).data.name || '';
 
   const addSheet = (title, columns, rows) => {
     const sheet = book.addWorksheet(title);
     sheet.columns = columns.map(header => ({ header, width: 20 }));
-    rows.forEach(row => sheet.addRow(row));
+    // Real Excel dates, so they sort and filter properly.
+    rows.forEach(row => sheet.addRow(row.map(v => /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(v + 'T00:00:00Z') : v)));
+    sheet.eachRow(row => row.eachCell(cell => { if (cell.value instanceof Date) cell.numFmt = 'dd/mm/yyyy'; }));
     sheet.getRow(1).font = { bold: true };
   };
 
-  addSheet('Summary', ['Event', 'Type', 'Money in', 'Money out', 'Cash profit', 'Unsold kit value', 'Profit with stock'],
+  addSheet('Summary', ['Event', 'Type', 'Money in', 'Money out', 'Cash profit'],
     events.map(e => {
       const s = Calc.stats(records, [e.id], from, to);
-      const dated = from || to;
-      return [e.data.name, e.data.kind, s.received, s.spent, s.profit, dated ? '' : s.stockValue, dated ? '' : s.profitWithStock];
+      return [e.data.name, e.data.kind, s.received, s.spent, s.profit];
     }));
 
   const all = Calc.stats(records, eventIds, from, to);
@@ -34,15 +37,56 @@ async function buildWorkbook(records, { eventIds, from, to }) {
     ]));
   };
   const get = k => r => r.data[k] ?? '';
+  // Expense quantities are typed as text so that "-" is allowed; numbers go in as numbers.
+  const quantity = r => Number(r.data.quantity) || (r.data.quantity ?? '');
+  const labels = r => [...new Set([...(r.data.labels || [r.data.label, r.data.category]), r.data.activity === 'Kits' ? 'Kit' : r.data.activity].filter(Boolean))].join(', ');
+  const nameOfPerson = p => p ? p.data.child || p.data.parent : '';
 
-  section('Expenses', 'expense', all.expenses, [['Date', get('date')], ['Item', get('item')], ['Amount', get('amount')],
-    ['Category', get('category')], ['Activity', get('activity')], ['Paid by', get('paidBy')], ['Notes', get('notes')]]);
+  section('Expenses', 'expense', all.expenses, [['Date', get('date')], ['Item', get('item')], ['Quantity', quantity], ['Rate', get('rate')], ['Amount', get('amount')],
+    ['Paid by', get('paidBy')], ['Labels', labels], ['Notes', get('notes')]]);
   section('Income', 'income', all.income, [['Date', get('date')], ['Source', get('source')],
-    ['Kit', r => (records.find(k => k.id === r.data.kitId) || { data: {} }).data.name || ''],
-    ['Quantity', get('quantity')], ['Amount', get('amount')], ['Activity', get('activity')], ['Notes', get('notes')]]);
-  section('Kits', 'kit', all.kits, [['Kit', get('name')], ['Parts cost per kit', get('cost')], ['Selling price', get('price')],
-    ['Built', get('built')], ['Sold', r => Calc.kitStats(records, r).sold], ['Left', r => Calc.kitStats(records, r).left]]);
+    ['Who paid', r => nameOfPerson(records.find(p => p.id === r.data.personId)) || r.data.payer || ''],
+    ['Quantity', quantity], ['Amount', get('amount')], ['Labels', labels], ['Notes', get('notes')]]);
+  for (const [title, type] of [['Kit buyers', 'buyer'], ['Class students', 'student']]) {
+    section(title, type, records.filter(r => r.type === type && eventIds.includes(r.eventId)), [["Child's name", get('child')],
+      ["Parent's name", get('parent')], ['Phone', get('phone')], ['Age', get('age')],
+      ['Paid', r => all.income.filter(i => i.data.personId === r.id).reduce((sum, i) => sum + Calc.num(i.data.amount), 0)],
+      ['Labels', labels], ['Notes', get('notes')]]);
+  }
   return book;
 }
 
-module.exports = { buildWorkbook };
+const shown = v => v instanceof Date ? v.toISOString().slice(0, 10).split('-').reverse().join('/') : String(v ?? '');
+const rowsOf = sheet => {
+  const out = [];
+  sheet.eachRow(row => out.push(Array.from({ length: sheet.columnCount }, (_, i) => row.getCell(i + 1).value)));
+  return out;
+};
+
+// One CSV per sheet that has entries. Text that a spreadsheet would run as a formula is quoted with '.
+function toCsv(book) {
+  const field = v => {
+    let t = shown(v);
+    if (typeof v === 'string' && /^([=+@]|-[^\d])/.test(t)) t = "'" + t;
+    return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  return book.worksheets.filter(s => s.rowCount > 1)
+    .map(s => ({ name: s.name, text: '\uFEFF' + rowsOf(s).map(r => r.map(field).join(',')).join('\r\n') + '\r\n' }));
+}
+
+// A printable page, turned into the PDF.
+function toHtml(book, title) {
+  const esc = v => shown(v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const tables = book.worksheets.filter(s => s.rowCount > 1).map(s => {
+    const [head, ...rows] = rowsOf(s);
+    const line = (r, tag) => `<tr>${r.map(v => `<${tag}${typeof v === 'number' ? ' class="n"' : ''}>${esc(v)}</${tag}>`).join('')}</tr>`;
+    return `<h2>${esc(s.name)}</h2><table><thead>${line(head, 'th')}</thead><tbody>${rows.map(r => line(r, 'td')).join('')}</tbody></table>`;
+  });
+  return `<!doctype html><meta charset="utf-8"><title>${esc(title)}</title><style>
+body { font: 11px "Segoe UI", sans-serif; color: #1d2a44; } h1 { color: #1f4e9c; font-size: 18px; } h2 { color: #1f4e9c; font-size: 14px; margin: 18px 0 6px; }
+table { width: 100%; border-collapse: collapse; } th, td { border: 1px solid #ccc4ac; padding: 3px 5px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+th { background: #eef2fa; } thead { display: table-header-group; } tr { break-inside: avoid; } .n { text-align: right; }
+</style><h1>${esc(title)}</h1>${tables.join('')}`;
+}
+
+module.exports = { buildWorkbook, toCsv, toHtml };

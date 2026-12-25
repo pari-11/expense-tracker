@@ -1,4 +1,4 @@
-# Stall & Camp Tracker
+# Expense Tracker
 
 A Windows desktop app to track expenses, income and kits for stalls and summer camps.
 One tab per event, plus an Overview. Works offline; two laptops can sync through Firebase.
@@ -8,10 +8,16 @@ One tab per event, plus an Overview. Works offline; two laptops can sync through
     npm install
     npm start        # run the app
     npm test         # tests
-    npm run dist     # makes dist/StallCampTracker-Setup-<version>.exe
+    npm run dist     # makes dist/ExpenseTracker-Setup-<version>.exe
 
 Copy the setup file to a laptop and double-click it. Windows may show "Windows protected your PC"
 because the installer is unsigned: click "More info", then "Run anyway".
+
+## Updates
+
+Every push to `main` is tested, built and published by GitHub Actions. Installed apps download
+the new version when they open and install it when closed. Install the first one by hand from the
+repository's Releases page.
 
 ## Set up sync (once)
 

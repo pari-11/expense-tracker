@@ -20,6 +20,7 @@ class Store {
       }
     }
     this.dailyBackup();
+    this.saved = this.lastChange(); // what the latest version already holds
   }
 
   // Switch to another folder. Entries already there are combined with these; newest edit wins.
@@ -48,8 +49,66 @@ class Store {
     if (!fs.existsSync(this.file) || this.loadError) return;
     const target = path.join(this.backupDir, `data-${new Date().toISOString().slice(0, 10)}.json`);
     if (!fs.existsSync(target)) fs.copyFileSync(this.file, target);
-    const all = fs.readdirSync(this.backupDir).sort();
+    const all = fs.readdirSync(this.backupDir).filter(f => f.startsWith('data-')).sort();
     for (const old of all.slice(0, Math.max(0, all.length - 30))) fs.unlinkSync(path.join(this.backupDir, old));
+  }
+
+  // Versions are whole copies of the data file: one a day, plus ones taken before anything big.
+  snapshot(reason) {
+    if (!fs.existsSync(this.file) || this.loadError) return;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    fs.copyFileSync(this.file, path.join(this.backupDir, `version-${stamp}-${reason}.json`));
+    this.saved = this.lastChange();
+    const all = fs.readdirSync(this.backupDir).filter(f => f.startsWith('version-')).sort();
+    for (const old of all.slice(0, Math.max(0, all.length - 50))) fs.unlinkSync(path.join(this.backupDir, old));
+  }
+
+  lastChange() {
+    return Object.values(this.data.records).reduce((max, r) => Math.max(max, r.updatedAt), 0);
+  }
+
+  autoSnapshot() {
+    this.dailyBackup();
+    if (this.lastChange() !== this.saved) this.snapshot('auto');
+  }
+
+  read(name) {
+    return JSON.parse(fs.readFileSync(path.join(this.backupDir, name), 'utf8')).records;
+  }
+
+  // Newest first.
+  versions() {
+    const out = [];
+    for (const name of fs.readdirSync(this.backupDir)) {
+      const found = name.match(/^(?:data-(\d{4}-\d{2}-\d{2})|version-(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3}Z)-([a-z-]+))\.json$/);
+      if (!found) continue;
+      const [, day, hour, minute, second, ms, reason] = found;
+      try {
+        const entries = Object.values(this.read(name)).filter(r => !r.deleted && r.type !== 'field' && r.type !== 'label').length;
+        out.push({ name, entries, reason: day ? 'daily' : reason, time: day || `${hour}:${minute}:${second}.${ms}` });
+      } catch { /* an unreadable copy is not offered */ }
+    }
+    return out.sort((a, b) => b.time.localeCompare(a.time));
+  }
+
+  // Put everything back as it was in a version. Every change is stamped as new, so sync
+  // carries it to the other laptops. The state before this is kept as a version too.
+  rollback(name) {
+    if (!this.versions().some(v => v.name === name)) throw new Error('That version is no longer there.');
+    const then = this.read(name);
+    this.snapshot('before-restore');
+    const content = r => JSON.stringify([r.type, r.eventId, r.data]);
+    let count = 0;
+    for (const id of new Set([...Object.keys(this.data.records), ...Object.keys(then)])) {
+      const now = this.data.records[id];
+      const old = then[id] && !then[id].deleted ? then[id] : null;
+      if (old && now && !now.deleted && content(now) === content(old)) continue;
+      if (!old && (!now || now.deleted)) continue;
+      this.data.records[id] = { ...(old || now), deleted: !old, dirty: true, updatedAt: this.stamp(id) };
+      count++;
+    }
+    this.save();
+    return count;
   }
 
   live() {
@@ -75,6 +134,17 @@ class Store {
     const doomed = rec.type === 'event' ? this.live().filter(r => r.eventId === id) : [rec];
     for (const r of doomed) Object.assign(r, { deleted: true, dirty: true, updatedAt: this.stamp(r.id) });
     this.save();
+  }
+
+  // Classes have their own tab. Entries made under a stall before that are moved into it.
+  moveClasses() {
+    const live = this.live();
+    const students = new Set(live.filter(r => r.type === 'student').map(r => r.id));
+    const belongs = r => r.type === 'student' || (r.type === 'field' && r.data.section === 'student') ||
+      (r.type === 'income' && (students.has(r.data.personId) || (r.data.labels || []).includes('Class fee') || r.data.source === 'Class fee'));
+    const moving = live.filter(r => r.eventId !== 'classes' && belongs(r));
+    for (const r of moving) this.put({ ...r, eventId: 'classes' });
+    return moving.length;
   }
 
   // Merge records from another laptop. The most recent edit wins.

@@ -4,10 +4,13 @@ const path = require('path');
 const Store = require('./src/store');
 const dataDir = require('./src/datadir');
 const { Sync } = require('./src/sync');
+const { autoUpdater } = require('electron-updater');
 const { googleIdToken } = require('./src/google');
-const { buildWorkbook } = require('./src/export');
+const { buildWorkbook, toCsv, toHtml } = require('./src/export');
+const { readSheets, templateBook, EXTENSIONS } = require('./src/import');
 
-if (process.env.TRACKER_DATA_DIR) app.setPath('userData', process.env.TRACKER_DATA_DIR);
+// The settings folder keeps its first name, so renaming the app does not sign anyone out.
+app.setPath('userData', process.env.TRACKER_DATA_DIR || path.join(app.getPath('appData'), 'stall-camp-tracker'));
 if (!app.requestSingleInstanceLock()) app.quit();
 
 let win, store, sync, timer;
@@ -34,10 +37,26 @@ function settingsFile() {
   };
 }
 
+// Prints a page to PDF in a hidden window. The temporary page holds real entries, so it is removed after.
+async function writePdf(html, filePath) {
+  const page = path.join(app.getPath('temp'), `tracker-print-${Date.now()}.html`);
+  const printer = new BrowserWindow({ show: false, webPreferences: { javascript: false } });
+  try {
+    fs.writeFileSync(page, html);
+    await printer.loadFile(page);
+    fs.writeFileSync(filePath, await printer.webContents.printToPDF({ landscape: true, pageSize: 'A4', printBackground: true }));
+  } finally {
+    printer.destroy();
+    fs.rmSync(page, { force: true });
+  }
+}
+
 const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
 const syncSoon = () => { clearTimeout(timer); timer = setTimeout(syncNow, 2000); };
 async function syncNow() {
-  if (await sync.run()) send('changed');
+  const received = await sync.run();
+  const moved = store.moveClasses(); // from a laptop still on the old version
+  if (received || moved) send('changed');
 }
 
 app.whenReady().then(() => {
@@ -58,6 +77,14 @@ app.whenReady().then(() => {
   const folder = startFolder();
   if (!folder) return app.quit();
   store = new Store(folder);
+  // The first run of a new version keeps a copy of the data as the old one left it.
+  const lastRun = path.join(own, 'last-version.txt');
+  if (!fs.existsSync(lastRun) || fs.readFileSync(lastRun, 'utf8') !== app.getVersion()) {
+    store.snapshot('before-update');
+    fs.writeFileSync(lastRun, app.getVersion());
+  }
+  store.moveClasses();
+  setInterval(() => store.autoSnapshot(), 30 * 60000);
   const settings = settingsFile();
   sync = new Sync(store, settings, status => send('status', status));
 
@@ -92,15 +119,51 @@ app.whenReady().then(() => {
   ipcMain.handle('signOut', () => sync.signOut());
   ipcMain.handle('syncNow', () => syncNow());
 
-  ipcMain.handle('export', async (_e, { filter, name }) => {
-    const safe = String(name).replace(/[\\/:*?"<>|]/g, '-');
-    const { filePath } = await dialog.showSaveDialog(win, {
-      defaultPath: path.join(app.getPath('documents'), `${safe}.xlsx`),
-      filters: [{ name: 'Excel', extensions: ['xlsx'] }]
-    });
+  const excel = { name: 'Excel', extensions: ['xlsx'] };
+  const askWhere = async (name, filter) => (await dialog.showSaveDialog(win, {
+    defaultPath: path.join(app.getPath('documents'), `${String(name).replace(/[\\/:*?"<>|]/g, '-')}.${filter.extensions[0]}`),
+    filters: [filter]
+  })).filePath;
+
+  ipcMain.handle('export', async (_e, { filter, name, format }) => {
+    const type = { xlsx: excel, csv: { name: 'CSV', extensions: ['csv'] }, pdf: { name: 'PDF', extensions: ['pdf'] } }[format];
+    const filePath = await askWhere(name, type);
     if (!filePath) return null;
-    await (await buildWorkbook(store.live(), filter)).xlsx.writeFile(filePath);
-    return filePath;
+    const book = await buildWorkbook(store.live(), filter);
+    if (format === 'xlsx') await book.xlsx.writeFile(filePath);
+    if (format === 'pdf') await writePdf(toHtml(book, name), filePath);
+    if (format !== 'csv') return filePath;
+    // A CSV holds one table, so each sheet gets its own file, in a new folder.
+    const base = filePath.replace(/\.csv$/i, '');
+    let folder = base;
+    for (let n = 2; fs.existsSync(folder); n++) folder = `${base} (${n})`;
+    fs.mkdirSync(folder);
+    for (const sheet of toCsv(book)) fs.writeFileSync(path.join(folder, `${sheet.name}.csv`), sheet.text);
+    return folder;
+  });
+  ipcMain.handle('chooseImport', async () => {
+    const { filePaths } = await dialog.showOpenDialog(win, {
+      title: 'Choose a spreadsheet to import', properties: ['openFile'], filters: [{ name: 'Excel and CSV', extensions: EXTENSIONS }]
+    });
+    if (!filePaths.length) return null;
+    try {
+      return readSheets(filePaths[0]);
+    } catch {
+      throw new Error('That file could not be read. Save it as .xlsx or .csv and try again.');
+    }
+  });
+  ipcMain.handle('template', async () => {
+    const filePath = await askWhere('Expense Tracker import template', excel);
+    if (filePath) await templateBook().xlsx.writeFile(filePath);
+    return filePath || null;
+  });
+  ipcMain.handle('versions', () => store.versions());
+  ipcMain.handle('snapshot', (_e, reason) => store.snapshot(String(reason).replace(/[^a-z-]/g, '')));
+  ipcMain.handle('rollback', async (_e, name) => {
+    await syncNow(); // so the other laptops' latest work is in the copy taken first
+    const count = store.rollback(name);
+    syncSoon();
+    return count;
   });
   ipcMain.handle('backup', async () => {
     const { filePath } = await dialog.showSaveDialog(win, {
@@ -123,7 +186,7 @@ app.whenReady().then(() => {
 
   Menu.setApplicationMenu(null);
   win = new BrowserWindow({
-    width: 1200, height: 800, minWidth: 800, minHeight: 560, title: 'Stall & Camp Tracker', backgroundColor: '#f7f7f5',
+    width: 1200, height: 800, minWidth: 800, minHeight: 560, title: 'Expense Tracker', backgroundColor: '#f8f2e4',
     webPreferences: { preload: path.join(__dirname, 'preload.js') }
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -131,6 +194,8 @@ app.whenReady().then(() => {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.once('did-finish-load', syncNow);
   setInterval(syncNow, 60000);
+  // Installed copies fetch a newer release in the background and install it when the app is closed.
+  if (app.isPackaged) autoUpdater.checkForUpdatesAndNotify().catch(() => {});
 });
 
 app.on('second-instance', () => { if (win) { win.restore(); win.focus(); } });

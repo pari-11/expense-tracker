@@ -25,7 +25,7 @@ async function googleIdToken({ clientId, clientSecret, open, fetchFn = fetch, ti
         if (reply.get('state') !== state) { res.writeHead(404).end(); return; }
         const got = reply.get('code');
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', Connection: 'close' });
-        res.end(got ? 'Done. Go back to Stall & Camp Tracker.' : 'Sign-in was cancelled. Go back to Stall & Camp Tracker.');
+        res.end(got ? 'Done. Go back to Expense Tracker.' : 'Sign-in was cancelled. Go back to Expense Tracker.');
         if (got) resolve(got); else reject(new Error('Google sign-in was cancelled.'));
       });
       Promise.resolve(open(AUTH + '?' + new URLSearchParams({

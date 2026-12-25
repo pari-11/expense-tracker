@@ -58,23 +58,22 @@ test('two laptops share adds, edits and deletes', async () => {
   assert.equal(b.store.live().length, 0);
 });
 
-test('totals, kit stock, restore and reload', async () => {
+test('totals, restore and reload', async () => {
   const s = tmp();
   const ev = s.put({ type: 'event', data: { name: 'Stall', kind: 'Stall' } });
-  const kit = s.put({ type: 'kit', eventId: ev, data: { name: 'Bot', cost: 200, price: 350, built: 10 } });
   s.put({ type: 'expense', eventId: ev, data: { date: '2026-12-01', amount: 2000 } });
-  const inc = s.put({ type: 'income', eventId: ev, data: { date: '2026-12-02', amount: 1400, kitId: kit, quantity: 4 } });
+  const inc = s.put({ type: 'income', eventId: ev, data: { date: '2026-12-02', amount: 1400 } });
   const t = Calc.stats(s.live(), [ev]);
-  assert.deepEqual([t.received, t.spent, t.profit, t.stockValue, t.profitWithStock], [1400, 2000, -600, 1200, 600]);
+  assert.deepEqual([t.received, t.spent, t.profit], [1400, 2000, -600]);
   assert.equal(Calc.stats(s.live(), [ev], '2026-12-02', '').spent, 0);
 
   const backup = JSON.parse(JSON.stringify(s.data));
   s.remove(inc);
   assert.equal(s.restore(backup), 1);
-  assert.equal(new Store(s.dir).live().length, 4);
+  assert.equal(new Store(s.dir).live().length, 3);
 
   const book = await buildWorkbook(s.live(), { eventIds: [ev], from: '', to: '' });
-  assert.deepEqual(book.worksheets.map(w => w.name), ['Summary', 'Expenses', 'Income', 'Kits']);
+  assert.deepEqual(book.worksheets.map(w => w.name), ['Summary', 'Expenses', 'Income', 'Kit buyers', 'Class students']);
   assert.ok((await book.xlsx.writeBuffer()).byteLength > 0);
 });
 
@@ -127,4 +126,57 @@ test('google sign-in reports a cancel', async () => {
       await fetch(`${q.get('redirect_uri')}/?error=access_denied&state=${q.get('state')}`);
     }
   }), /cancelled/);
+});
+
+test('class entries made under a stall move to the Classes tab once', () => {
+  const s = tmp();
+  const ev = s.put({ type: 'event', data: { name: 'Stall', kind: 'Stall' } });
+  const student = s.put({ type: 'student', eventId: ev, data: { child: 'Sample' } });
+  s.put({ type: 'income', eventId: ev, data: { amount: 500, personId: student } });
+  const sale = s.put({ type: 'income', eventId: ev, data: { amount: 350, labels: ['Kit sale'] } });
+  assert.equal(s.moveClasses(), 2);
+  assert.equal(s.moveClasses(), 0);
+  assert.equal(s.data.records[sale].eventId, ev);
+  assert.equal(Calc.stats(s.live(), ['classes']).received, 500);
+});
+
+test('import: reads old and new spreadsheet kinds and matches the columns', () => {
+  const XLSX = require('xlsx');
+  const ImportMap = require('../renderer/importmap');
+  const { readSheets } = require('../src/import');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trk-imp-'));
+  const rows = [['Date', 'Item name', 'Qty', 'Price', 'Total'], [new Date(Date.UTC(2026, 11, 5)), 'Sample part', 4, 25, 100]];
+  for (const kind of ['xlsx', 'xls', 'ods']) {
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows, { cellDates: true }), 'Expenses');
+    const file = path.join(dir, 'sample.' + kind);
+    fs.writeFileSync(file, XLSX.write(book, { type: 'buffer', bookType: kind }));
+    const [sheet] = readSheets(file);
+    assert.deepEqual(sheet.rows[0].cells, ['2026-12-05', 'Sample part', '4', '25', '100'], kind);
+  }
+  fs.writeFileSync(path.join(dir, 'sample.csv'), 'Date,Item\n05/12/2026,Sample part\n');
+  assert.equal(ImportMap.toDate(readSheets(path.join(dir, 'sample.csv'))[0].rows[0].cells[0]), '2026-12-05');
+  assert.deepEqual(ImportMap.guess('expense', rows[0]), ['date', 'item', 'quantity', 'rate', 'amount']);
+  assert.equal(ImportMap.sheetType('Sheet1', ["Child's name", 'Class', 'Phone']), 'student');
+  assert.equal(ImportMap.toNumber('₹1,500/-'), '1500');
+  assert.equal(ImportMap.toDate('31/02/2026'), null);
+});
+
+test('restoring a version puts entries back, for the other laptop too', async () => {
+  const cloud = fakeCloud();
+  const a = await laptop(cloud);
+  const b = await laptop(cloud);
+  const kept = a.store.put({ type: 'expense', eventId: 'e', data: { amount: 100 } });
+  a.store.snapshot('before-import');
+  const version = a.store.versions().find(v => v.reason === 'before-import');
+  assert.equal(version.entries, 1);
+  a.store.put({ id: kept, type: 'expense', eventId: 'e', data: { amount: 999 } });
+  const extra = a.store.put({ type: 'expense', eventId: 'e', data: { amount: 5 } });
+  await a.sync.run(); await b.sync.run();
+
+  assert.equal(a.store.rollback(version.name), 2);
+  await a.sync.run(); await b.sync.run();
+  assert.equal(b.store.data.records[kept].data.amount, 100);
+  assert.equal(b.store.data.records[extra].deleted, true);
+  assert.ok(a.store.versions().some(v => v.reason === 'before-restore'));
 });

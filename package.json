@@ -2,17 +2,17 @@
   "name": "stall-camp-tracker",
   "version": "1.0.0",
   "description": "Expenses, income and kits for stalls and summer camps",
-  "author": "Stall & Camp Tracker",
+  "author": "Expense Tracker",
   "main": "main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
     "test": "node --test test/unit.test.js",
-    "dist": "electron-builder --win"
+    "dist": "electron-builder --win --publish never"
   },
   "build": {
     "appId": "local.stallcamp.tracker",
-    "productName": "Stall Camp Tracker",
+    "productName": "Expense Tracker",
     "files": [
       "main.js",
       "preload.js",
@@ -26,11 +26,19 @@
     "nsis": {
       "oneClick": true,
       "createDesktopShortcut": true,
-      "artifactName": "StallCampTracker-Setup-${version}.${ext}"
+      "artifactName": "ExpenseTracker-Setup-${version}.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "pari-11",
+      "repo": "expense-tracker",
+      "releaseType": "release"
     }
   },
   "dependencies": {
-    "exceljs": "^4.4.0"
+    "electron-updater": "^6.8.11",
+    "exceljs": "^4.4.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "electron": "^45.8.2",
