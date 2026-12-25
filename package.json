@@ -1,0 +1,40 @@
+{
+  "name": "stall-camp-tracker",
+  "version": "1.0.0",
+  "description": "Expenses, income and kits for stalls and summer camps",
+  "author": "Stall & Camp Tracker",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/unit.test.js",
+    "dist": "electron-builder --win"
+  },
+  "build": {
+    "appId": "local.stallcamp.tracker",
+    "productName": "Stall Camp Tracker",
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**",
+      "renderer/**"
+    ],
+    "win": {
+      "target": "nsis",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": true,
+      "createDesktopShortcut": true,
+      "artifactName": "StallCampTracker-Setup-${version}.${ext}"
+    }
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1"
+  }
+}

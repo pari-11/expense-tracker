@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.log
+*.xlsx
+# app data and backups must never be committed
+data.json
+tracker-backup-*.json
+sync-settings.json
