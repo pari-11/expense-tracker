@@ -20,6 +20,8 @@ jobs:
       - run: npm test
       # A higher number each time, so installed apps see it as newer.
       - run: npm version 1.0.${{ github.run_number }} --no-git-tag-version
-      - run: npx electron-builder --win --publish always
+      - run: npx electron-builder --win --publish never
+      # One step for all the files: the release stays a hidden draft until every one has uploaded.
+      - run: gh release create "v1.0.$env:GITHUB_RUN_NUMBER" (Get-Item dist/*.exe, dist/*.blockmap, dist/latest.yml) --title "1.0.$env:GITHUB_RUN_NUMBER" --notes "Automatic build" --target $env:GITHUB_SHA
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
