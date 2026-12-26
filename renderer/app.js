@@ -1131,6 +1131,7 @@ function render() {
   $('#view').replaceChildren(...(event ? eventView(event) : overview()).filter(Boolean));
   if (focused && $('#search')) $('#search').focus();
   renderStatus();
+  $('#version').textContent = 'v' + S.version;
 }
 
 $('#settings').addEventListener('click', openSettings);

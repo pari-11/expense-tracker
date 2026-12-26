@@ -90,7 +90,7 @@ app.whenReady().then(() => {
 
   const state = () => {
     const s = settings.get();
-    return { records: store.live(), status: sync.status, account: s.refreshToken ? s.email : null, syncSetUp: !!(s.apiKey && s.clientId), loadError: store.loadError || null, dataDir: store.dir };
+    return { records: store.live(), status: sync.status, account: s.refreshToken ? s.email : null, syncSetUp: !!(s.apiKey && s.clientId), loadError: store.loadError || null, dataDir: store.dir, version: app.getVersion() };
   };
 
   ipcMain.handle('state', state);

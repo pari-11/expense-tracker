@@ -22,6 +22,7 @@ const path = require('path');
   await click('Sign in with Google');
   console.log('setup needed to sign in:', await page.getByText('Fill in the Firebase config').count() === 1);
   await click('Continue without signing in');
+  console.log('version shown:', /^v\d+\.\d+\.\d+$/.test(await page.locator('#version').innerText()));
   await click('+ New'); await page.locator('dialog button.close').click(); await closed();
   await click('+ New'); await page.mouse.click(5, 300); await closed();
   console.log('click outside closes an untouched popup: true');
