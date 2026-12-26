@@ -28,7 +28,30 @@
     return [...out].sort((a, b) => b[1] - a[1]);
   }
 
-  const api = { stats, groupBy, num };
+  // Money in and out for each month, oldest first, as { month: 'yyyy-mm', in, out }. Quiet months
+  // in between are kept, so the gaps show. Entries without a date are only counted.
+  function monthly(income, expenses) {
+    const found = new Map();
+    let undated = 0;
+    for (const [list, side] of [[income, 'in'], [expenses, 'out']]) {
+      for (const r of list) {
+        const month = (r.data.date || '').slice(0, 7);
+        if (!month) { undated++; continue; }
+        if (!found.has(month)) found.set(month, { in: 0, out: 0 });
+        found.get(month)[side] = Math.round((found.get(month)[side] + num(r.data.amount)) * 100) / 100;
+      }
+    }
+    const months = [];
+    const keys = [...found.keys()].sort();
+    for (let month = keys[0]; month && month <= keys[keys.length - 1];) {
+      months.push({ month, ...(found.get(month) || { in: 0, out: 0 }) });
+      const [y, m] = month.split('-').map(Number);
+      month = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+    }
+    return { months, undated };
+  }
+
+  const api = { stats, monthly, groupBy, num };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Calc = api;
 })(this);

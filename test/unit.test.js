@@ -73,7 +73,7 @@ test('totals, restore and reload', async () => {
   assert.equal(new Store(s.dir).live().length, 3);
 
   const book = await buildWorkbook(s.live(), { eventIds: [ev], from: '', to: '' });
-  assert.deepEqual(book.worksheets.map(w => w.name), ['Summary', 'Expenses', 'Income', 'Kit buyers', 'Class students']);
+  assert.deepEqual(book.worksheets.map(w => w.name), ['Summary', 'Expenses', 'Income', 'To pay', 'Kit buyers', 'Class students']);
   assert.ok((await book.xlsx.writeBuffer()).byteLength > 0);
 });
 
@@ -179,4 +179,11 @@ test('restoring a version puts entries back, for the other laptop too', async ()
   assert.equal(b.store.data.records[kept].data.amount, 100);
   assert.equal(b.store.data.records[extra].deleted, true);
   assert.ok(a.store.versions().some(v => v.reason === 'before-restore'));
+});
+
+test('monthly totals keep quiet months and count entries without a date', () => {
+  const at = (date, amount) => ({ data: { date, amount } });
+  const { months, undated } = Calc.monthly([at('2026-11-02', 100), at('2027-01-05', 50), at('', 9)], [at('2026-11-30', 40)]);
+  assert.deepEqual(months, [{ month: '2026-11', in: 100, out: 40 }, { month: '2026-12', in: 0, out: 0 }, { month: '2027-01', in: 50, out: 0 }]);
+  assert.equal(undated, 1);
 });

@@ -131,7 +131,7 @@ class Store {
     const rec = this.data.records[id];
     if (!rec) return;
     // Deleting an event also deletes everything inside it.
-    const doomed = rec.type === 'event' ? this.live().filter(r => r.eventId === id) : [rec];
+    const doomed = rec.type === 'event' ? this.live().filter(r => r.eventId === id && r.type !== 'label') : [rec]; // labels are shared by all tabs
     for (const r of doomed) Object.assign(r, { deleted: true, dirty: true, updatedAt: this.stamp(r.id) });
     this.save();
   }

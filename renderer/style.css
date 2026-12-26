@@ -94,9 +94,17 @@ td.edit .caption { display:none; }
 .tag button { border:0; background:none; padding:0 0 0 5px; color:inherit; line-height:1; }
 select.pick { width:auto; padding:1px 6px; border-radius:99px; font-size:13px; }
 td.edit select.pick { field-sizing:content; min-width:0; width:auto; border-color:var(--line); }
-.label-row { display:flex; gap:8px; align-items:flex-end; }
-.label-row label { flex:1; }
-input[type=color] { width:44px; height:38px; padding:3px; margin-bottom:12px; cursor:pointer; }
+.new-label { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; padding-bottom:14px; margin-bottom:12px; border-bottom:1px solid var(--line); }
+.new-label input { flex:1; min-width:180px; background:#fff; }
+.label-row { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; margin-bottom:10px; }
+.label-row input { flex:1; min-width:150px; background:#fff; }
+.label-row > button { min-width:62px; }
+.swatches { display:inline-flex; gap:5px; }
+.swatch { width:22px; height:22px; padding:0; border-radius:50%; border:1px solid rgba(0,0,0,.18); cursor:pointer; }
+.swatch.on { outline:2px solid var(--ink); outline-offset:2px; }
+.swatch.custom { display:block; margin:0; overflow:hidden; background:conic-gradient(#e5484d, #f2c94c, #2e9e5b, #2a78d6, #8a5cc2, #e5484d); }
+.label-row .swatch input, .new-label .swatch input { width:100%; height:100%; min-width:0; margin:0; padding:0; opacity:0; cursor:pointer; }
+dialog:has(.new-label) { width:640px; }
 .sheet { margin-bottom:16px; }
 .sheet td select { width:100%; }
 dialog:has(.sheet), dialog:has(table) { width:640px; }
@@ -119,3 +127,40 @@ label input, label select, label textarea { display:block; width:100%; margin-to
 .error { color:var(--bad); font-size:13px; }
 hr { border:0; border-top:1px solid var(--line); margin:18px 0; }
 #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:var(--ink); color:#fff; padding:10px 18px; border-radius:10px; box-shadow:var(--shadow); display:none; max-width:80vw; }
+
+/* Overview graphs */
+.months { width:100%; }
+.months line { stroke:var(--line); }
+.months text { fill:var(--muted); font-size:12px; }
+.months text.month { fill:var(--ink); font-size:13px; }
+.months path.in { fill:var(--in); }
+.months path.out { fill:var(--out); }
+.donut { display:flex; flex-wrap:wrap; gap:28px; align-items:center; justify-content:center; }
+.ring { width:190px; height:190px; }
+.ring circle { fill:none; stroke-width:28; }
+.ring text { fill:var(--ink); }
+.ring text.small { fill:var(--muted); font-size:12px; }
+.ring text.total { font-size:20px; font-weight:700; }
+.ring .kits { stroke:#2a78d6; }
+.ring .classes { stroke:#1baa8a; }
+.ring .other { stroke:#8a5cc2; }
+.key { display:flex; align-items:center; gap:8px; margin:10px 0; }
+.key i { width:12px; height:12px; border-radius:3px; }
+.key i.kits { background:#2a78d6; }
+.key i.classes { background:#1baa8a; }
+.key i.other { background:#8a5cc2; }
+
+/* Welcome (sign-in) screen */
+body.welcoming header, body.welcoming nav, body.welcoming main { display:none; }
+#welcome:not([hidden]) { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; background:var(--accent); }
+#welcome form { width:420px; text-align:center; padding:28px; }
+#welcome h2 { font-size:22px; }
+#welcome label { text-align:left; }
+#welcome button { width:100%; margin-top:6px; padding:10px; }
+
+/* To pay */
+th.tick, td.tick { width:70px; text-align:center; }
+td.tick input { width:18px; height:18px; cursor:pointer; accent-color:var(--good); }
+tr.paid td:not(.tick):not(:last-child) { text-decoration:line-through; color:var(--muted); }
+div.card.owed { margin-bottom:16px; }
+td.bad { color:var(--bad); }

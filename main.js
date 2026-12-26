@@ -186,7 +186,7 @@ app.whenReady().then(() => {
 
   Menu.setApplicationMenu(null);
   win = new BrowserWindow({
-    width: 1200, height: 800, minWidth: 800, minHeight: 560, title: 'Expense Tracker', backgroundColor: '#f8f2e4',
+    width: 1200, height: 800, minWidth: 800, minHeight: 560, title: 'Data Tracker & Expense Manager', backgroundColor: '#f8f2e4',
     webPreferences: { preload: path.join(__dirname, 'preload.js') }
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

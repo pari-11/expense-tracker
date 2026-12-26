@@ -22,7 +22,7 @@ const niceDate = d => d ? d.split('-').reverse().join('/') : '';
 const CLASSES = { id: 'classes', type: 'event', data: { name: 'Classes', kind: 'Classes', created: 0 } };
 const stalls = () => S.records.filter(r => r.type === 'event').sort((a, b) => (a.data.created || 0) - (b.data.created || 0));
 const events = () => [CLASSES, ...stalls()];
-const sectionsFor = eventId => ['expense', 'income', eventId === CLASSES.id ? 'student' : 'buyer'];
+const sectionsFor = eventId => ['expense', 'topay', 'income', eventId === CLASSES.id ? 'student' : 'buyer'];
 const customFields = (eventId, section) => S.records
   .filter(r => r.type === 'field' && r.eventId === eventId && r.data.section === section)
   .sort((a, b) => a.data.created - b.data.created);
@@ -43,6 +43,18 @@ async function refresh() {
 }
 
 // ---------- dialogs ----------
+// A click outside a popup closes it, as long as nothing in it has been changed.
+const boxValues = form => [...form.elements].map(el => el.type === 'checkbox' ? el.checked : el.value).join('\n');
+let untouched = ''; // what the open popup's boxes held when it opened
+let pressedOutside = false; // so that dragging to select text and letting go outside does not close it
+const isOutside = e => {
+  const box = $('#modal').getBoundingClientRect();
+  return e.target === $('#modal') && (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom);
+};
+$('#modal').addEventListener('mousedown', e => { pressedOutside = isOutside(e); });
+$('#modal').addEventListener('click', e => {
+  if (pressedOutside && isOutside(e) && boxValues($('#modal').querySelector('form')) === untouched) $('#modal').close();
+});
 function openModal(title, body, submitText, onSubmit) {
   const modal = $('#modal');
   const error = h('div', { class: 'error' });
@@ -64,6 +76,7 @@ function openModal(title, body, submitText, onSubmit) {
       onSubmit && h('button', { class: 'primary' }, submitText)));
   modal.replaceChildren(form);
   if (!modal.open) modal.showModal();
+  untouched = boxValues(form);
   // Start typing in the first field, not on the close button.
   const first = form.querySelector('input, select, textarea');
   if (first) first.focus();
@@ -75,9 +88,10 @@ const confirmBox = (title, text, action) => openModal(title, h('p', {}, text), '
 const labelsIn = r => [...new Set([...(r.data.labels || [r.data.label, r.data.category]),
   r.data.activity === 'Kits' ? 'Kit' : r.data.activity].filter(Boolean))];
 
-// A label's colour is kept in a record of type "label". Labels without one use the usual blue.
+// Labels are the same on every tab. A label's colour is kept in a record of type "label"; the latest one wins.
 const PLAIN = '#eef2fa';
-const colorOf = (eventId, label) => (S.records.find(r => r.type === 'label' && r.eventId === eventId && r.data.label === label && r.data.color) || { data: {} }).data.color;
+const colorOf = label => (S.records.filter(r => r.type === 'label' && r.data.label === label)
+  .sort((a, b) => b.updatedAt - a.updatedAt)[0] || { data: {} }).data.color;
 
 function paint(el, color) {
   if (!color) return el;
@@ -98,7 +112,7 @@ function labelBox(spec, value) {
     const list = JSON.parse(store.value);
     const rest = spec.options.filter(o => !list.includes(o));
     tags.replaceChildren(...list.map(l => paint(h('span', { class: 'tag' }, l,
-      h('button', { type: 'button', 'aria-label': `Remove label ${l}`, onclick: () => set(list.filter(x => x !== l)) }, '×')), colorOf(spec.eventId, l))));
+      h('button', { type: 'button', 'aria-label': `Remove label ${l}`, onclick: () => set(list.filter(x => x !== l)) }, '×')), colorOf(l))));
     pick.replaceChildren(h('option', { value: '' }, '+'), ...rest.map(o => h('option', { value: o }, o)));
     pick.disabled = !rest.length;
   };
@@ -165,7 +179,7 @@ const personSpecs = eventId => [
   { name: 'parent', label: "Parent's name (child's or parent's name is needed)" },
   { name: 'phone', label: 'Phone number', kind: 'tel' },
   { name: 'age', label: "Child's age", kind: 'number' },
-  labelSpec(eventId),
+  labelSpec(),
   { name: 'notes', label: 'Notes', kind: 'area' }
 ];
 const personColumns = [["Child's name", r => r.data.child], ["Parent's name", r => r.data.parent], ['Phone', r => r.data.phone], ['Age', r => r.data.age, 'num']];
@@ -173,12 +187,12 @@ const personColumns = [["Child's name", r => r.data.child], ["Parent's name", r 
 const paymentLabels = (type, personLabels, current) => [...new Set([SECTIONS[type].what, ...personLabels, ...current])];
 const cell = (column, r) => {
   const value = column[1](r) ?? '';
-  return h('td', { class: column[2] || '' }, column[2] === 'tag' ? value.map(l => paint(h('span', { class: 'tag' }, l), colorOf(r.eventId, l))) : String(value));
+  return h('td', { class: column[2] || '' }, column[2] === 'tag' ? value.map(l => paint(h('span', { class: 'tag' }, l), colorOf(l))) : String(value));
 };
 const paidColumn = ['Paid', r => money(paid(r.id)), 'num'];
-const labelled = eventId => S.records.filter(r => r.eventId === eventId && (r.type in SECTIONS || r.type === 'label') && labelsIn(r).length);
-const labelsOf = eventId => [...new Set(labelled(eventId).flatMap(labelsIn))].sort((a, b) => a.localeCompare(b));
-const labelSpec = eventId => ({ name: 'label', label: 'Labels', head: 'Labels', kind: 'labels', options: [...new Set(['Kit', 'General', ...labelsOf(eventId)])], eventId });
+const labelled = () => S.records.filter(r => (r.type in SECTIONS || r.type === 'label') && labelsIn(r).length);
+const labelsOf = () => [...new Set(labelled().flatMap(labelsIn))].sort((a, b) => a.localeCompare(b));
+const labelSpec = () => ({ name: 'label', label: 'Labels', head: 'Labels', kind: 'labels', options: [...new Set(['Kit', 'General', ...labelsOf()])] });
 
 const SECTIONS = {
   expense: {
@@ -190,10 +204,20 @@ const SECTIONS = {
       { name: 'rate', label: 'Rate (₹ for one)', head: 'Rate', kind: 'number' },
       { name: 'amount', label: 'Amount (₹). Type it, or leave it to be worked out from quantity × rate', head: 'Amount', kind: 'number' },
       { name: 'paidBy', label: 'Paid by' },
-      labelSpec(eventId),
+      labelSpec(),
       { name: 'notes', label: 'Notes', kind: 'area' }
     ],
     columns: [['Date', r => niceDate(r.data.date)], ['Item', r => r.data.item], ['Paid by', r => r.data.paidBy], ['Amount', r => money(Calc.num(r.data.amount)), 'num']]
+  },
+  // Money still to be paid to vendors. Ticking one as paid records it under Expenses.
+  topay: {
+    tab: 'payments to make', one: 'payment',
+    specs: () => [
+      { name: 'payee', label: 'Pay to', required: true },
+      { name: 'what', label: 'For what', head: 'For what', kind: 'text' },
+      { name: 'amount', label: 'Amount (₹)', head: 'Amount', kind: 'number', required: true },
+      { name: 'due', label: 'Pay by', kind: 'date' }
+    ]
   },
   income: {
     tab: 'income', one: 'income',
@@ -203,7 +227,7 @@ const SECTIONS = {
       { name: 'payer', label: "Who paid (child's or parent's name)", head: 'Who paid', kind: 'text' },
       { name: 'quantity', label: 'Quantity (kits, or number of children)', head: 'Quantity', kind: 'number' },
       { name: 'amount', label: 'Total amount (₹)', head: 'Amount', kind: 'number', required: true },
-      labelSpec(eventId),
+      labelSpec(),
       { name: 'notes', label: 'Notes', kind: 'area' }
     ],
     columns: [['Date', r => niceDate(r.data.date)], ['Source', r => r.data.source], ['Who paid', r => personName(S.records.find(p => p.id === r.data.personId)) || r.data.payer], ['Qty', r => r.data.quantity, 'num'], ['Amount', r => money(Calc.num(r.data.amount)), 'num']]
@@ -360,7 +384,7 @@ function editFields(eventId, type) {
     }, 'Delete')));
   const chooser = h('div', { class: 'bar' }, sectionsFor(eventId).map(t =>
     h('button', { type: 'button', class: 'chip small' + (t === type ? ' on' : ''), onclick: () => editFields(eventId, t) }, SECTIONS[t].tab)));
-  openModal(`Your own fields: ${SECTIONS[type].tab}`, [
+  openModal(`Your fields: ${SECTIONS[type].tab}`, [
     chooser,
     ...rows,
     input({ name: 'label', label: 'New field name', required: true }),
@@ -370,63 +394,105 @@ function editFields(eventId, type) {
   });
 }
 
-// Renaming changes every entry in this event that has the label; an empty box removes it.
-// A label made here is its own record, so it can exist before any entry uses it.
-function editLabels(eventId) {
-  const labels = labelsOf(eventId);
-  const starting = labels.map(l => colorOf(eventId, l) || PLAIN);
-  const labelRow = (name, text, value, colorName, color) => h('div', { class: 'label-row' },
-    input({ name, label: text }, value),
-    h('input', { type: 'color', name: colorName, value: color, 'aria-label': 'Colour', title: 'Colour' }));
-  const added = h('div');
-  const addBox = () => {
-    const box = labelRow('added', 'New label', '', 'addedColor', PLAIN);
-    added.append(box);
-    box.querySelector('input').focus();
-  };
-  openModal('Edit labels', [
-    labels.length
-      ? h('p', { class: 'hint' }, 'Change the text to rename a label, or the square to colour it. Clear a box to remove that label; the entries stay.')
-      : h('p', {}, 'No labels yet.'),
-    ...labels.map((l, i) => labelRow('l' + i, l, l, 'color' + i, starting[i])),
-    added,
-    h('button', { type: 'button', onclick: addBox }, '+ Add label')
-  ], 'Save', async form => {
-    const field = name => form.elements.namedItem(name).value.trim();
-    const renamed = l => field('l' + labels.indexOf(l));
-    const colorRecord = l => labelled(eventId).find(r => r.type === 'label' && r.data.label === l);
-    for (const r of labelled(eventId)) {
-      const before = labelsIn(r);
-      const after = [...new Set(before.map(renamed).filter(Boolean))];
-      if (after.join('\n') === before.join('\n')) continue;
-      const { label, category, activity, ...rest } = r.data;
-      if (r.type !== 'label') await window.api.put({ id: r.id, type: r.type, eventId, data: { ...rest, labels: after } });
-      else if (after.length) await window.api.put({ id: r.id, type: r.type, eventId, data: { ...r.data, label: after[0] } });
-      else await window.api.remove(r.id);
-    }
-    for (const [i, l] of labels.entries()) {
-      const color = field('color' + i);
-      if (!renamed(l) || color === starting[i]) continue;
-      const old = colorRecord(l);
-      await window.api.put({ id: old && old.id, type: 'label', eventId, data: { label: renamed(l), color } });
-    }
-    for (const box of added.children) {
-      const [text, color] = box.querySelectorAll('input');
-      const label = text.value.trim();
-      if (label && !labels.includes(label)) await window.api.put({ type: 'label', eventId, data: color.value === PLAIN ? { label } : { label, color: color.value } });
-    }
+// Ready-made colours, so choosing one is a single click. The first is the usual pale blue.
+const SWATCHES = [['Plain', PLAIN], ['Blue', '#1f4e9c'], ['Teal', '#12877a'], ['Green', '#1e7a4c'], ['Yellow', '#f2c94c'],
+  ['Orange', '#d9822b'], ['Red', '#b3372b'], ['Pink', '#c2477f'], ['Purple', '#7a52a8']];
+
+// A row of colour dots, then a rainbow one that opens the colour picker. Calls pick(colour) on a choice.
+function swatches(current, pick) {
+  const box = h('span', { class: 'swatches' });
+  const select = dot => { for (const other of box.children) other.classList.toggle('on', other === dot); };
+  const ready = SWATCHES.map(([name, color]) => {
+    const dot = h('button', { type: 'button', class: 'swatch' + (color === current ? ' on' : ''), title: name, 'aria-label': name,
+      onclick: () => { select(dot); pick(color); } });
+    dot.style.background = color;
+    return dot;
   });
+  const picker = h('input', { type: 'color', 'aria-label': 'Custom colour' });
+  picker.value = current;
+  const custom = h('label', { class: 'swatch custom', title: 'Custom colour' }, picker);
+  if (!SWATCHES.some(x => x[1] === current)) { custom.classList.add('on'); custom.style.background = current; }
+  picker.addEventListener('change', () => { select(custom); custom.style.background = picker.value; pick(picker.value); });
+  box.append(...ready, custom);
+  return box;
+}
+
+async function setColor(label, color) {
+  const old = S.records.find(r => r.type === 'label' && r.data.label === label);
+  await window.api.put({ id: old && old.id, type: 'label', eventId: 'shared', data: color === PLAIN ? { label } : { label, color } });
+}
+// Renames the label on every entry on every tab; an empty new name removes it. The entries stay.
+async function renameLabel(from, to) {
+  const taken = to && labelsOf().includes(to); // joining an existing label, which keeps its own colour
+  for (const r of labelled().sort((a, b) => a.updatedAt - b.updatedAt)) {
+    const before = labelsIn(r);
+    if (!before.includes(from)) continue;
+    const { label, category, activity, ...rest } = r.data;
+    const put = data => window.api.put({ id: r.id, type: r.type, eventId: r.eventId, data });
+    if (r.type !== 'label') await put({ ...rest, labels: [...new Set(before.map(x => x === from ? to : x).filter(Boolean))] });
+    else if (to && !taken) await put({ ...r.data, label: to });
+    else await window.api.remove(r.id);
+  }
+}
+
+// Every change here is saved as soon as it is made.
+function editLabels() {
+  let queue = Promise.resolve(); // one change at a time, each seeing the one before
+  const save = job => { queue = queue.then(job).then(refresh).catch(fail); return queue; };
+  const redraw = () => editLabels();
+  const enter = action => e => { if (e.key === 'Enter') { e.preventDefault(); action(e.target); } };
+
+  const name = h('input', { name: 'newName', placeholder: 'Type a name', 'aria-label': 'New label name' });
+  let chosen = PLAIN;
+  const add = () => {
+    const label = name.value.trim();
+    if (!label) return name.focus();
+    if (labelsOf().includes(label)) return toast(`"${label}" is already there.`);
+    save(() => setColor(label, chosen)).then(redraw);
+  };
+  name.addEventListener('keydown', enter(add));
+
+  const rows = labelsOf().map((label, i) => {
+    let current = label;
+    const box = h('input', { name: 'l' + i, 'aria-label': `Name of label ${label}`, onkeydown: enter(el => el.blur()) });
+    box.value = label;
+    box.addEventListener('change', () => {
+      const to = box.value.trim();
+      if (!to) { box.value = current; return; }
+      let joined = false;
+      save(async () => {
+        if (to === current) return;
+        joined = labelsOf().includes(to);
+        await renameLabel(current, to);
+        current = to;
+      }).then(() => { if (joined) redraw(); });
+    });
+    const remove = h('button', { type: 'button', class: 'small ghost danger', onclick: () => {
+      if (remove.textContent === 'Delete') { remove.textContent = 'Sure?'; return; }
+      save(() => renameLabel(current, '')).then(redraw);
+    } }, 'Delete');
+    return h('div', { class: 'label-row' }, box,
+      swatches(colorOf(label) || PLAIN, color => save(() => setColor(current, color))), remove);
+  });
+
+  openModal('Edit labels', [
+    h('div', { class: 'new-label' }, name, swatches(PLAIN, color => { chosen = color; }),
+      h('button', { type: 'button', class: 'primary', onclick: add }, 'Add label')),
+    rows.length ? h('p', { class: 'hint' }, 'Labels are shared by all tabs. Type over a name to rename it, or click a colour. Changes save by themselves. Deleting a label keeps the entries.')
+      : h('p', { class: 'empty' }, 'No labels yet.'),
+    ...rows
+  ], '', null);
 }
 
 function editEvent(rec) {
   const others = stalls();
   openModal(rec ? 'Edit event' : 'New stall or camp', [
     input({ name: 'name', label: 'Name', required: true }, rec && rec.data.name),
-    input({ name: 'kind', label: 'Type', required: true }, rec && rec.data.kind),
-    !rec && others.length > 0 && input({ name: 'copy', label: 'Copy your own fields from', kind: 'select', options: [['', 'Do not copy'], ...others.map(e => [e.id, e.data.name])] })
+    input({ name: 'kind', label: 'Type (not needed)' }, rec && rec.data.kind),
+    !rec && others.length > 0 && input({ name: 'copy', label: 'Copy your fields from', kind: 'select', options: [['', 'Do not copy'], ...others.map(e => [e.id, e.data.name])] })
   ], rec ? 'Save' : 'Create', async form => {
     const data = { ...(rec ? rec.data : { created: Date.now() }), name: form.elements.namedItem('name').value.trim(), kind: form.elements.namedItem('kind').value.trim() };
-    if (!data.name || !data.kind) throw new Error('Enter a name and a type.');
+    if (!data.name) throw new Error('Enter a name.');
     const id = await window.api.put({ id: rec && rec.id, type: 'event', data });
     const from = form.elements.namedItem('copy') && form.elements.namedItem('copy').value;
     if (from) {
@@ -437,6 +503,42 @@ function editEvent(rec) {
     ui.tab = id;
     ui.section = 'dashboard';
   });
+}
+
+// ---------- welcome ----------
+// Shown when the app opens on a laptop that is not signed in. The first time, the three setup values
+// are needed as well; they are saved after a successful sign-in, so later there is only the button.
+function showWelcome() {
+  const close = () => { $('#welcome').hidden = true; document.body.classList.remove('welcoming'); };
+  const boxes = S.syncSetUp ? [] : [
+    input({ name: 'config', label: 'Firebase config (paste the whole block)', kind: 'area' }),
+    input({ name: 'clientId', label: 'Google client ID' }),
+    input({ name: 'clientSecret', label: 'Google client secret', kind: 'password' })];
+  const message = h('p', { class: 'hint', role: 'status' });
+  const form = h('form', { class: 'card', onsubmit: async e => {
+    e.preventDefault();
+    const get = n => (form.elements.namedItem(n) || { value: '' }).value.trim();
+    message.textContent = 'Finish signing in in your browser.';
+    try {
+      await window.api.signIn({ config: get('config'), clientId: get('clientId'), clientSecret: get('clientSecret') });
+    } catch (err) {
+      message.textContent = err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      return;
+    }
+    await refresh();
+    close();
+    if (S.status.state === 'error') toast(S.status.message);
+  } },
+    h('h2', {}, 'Welcome'),
+    h('p', {}, 'Sign in to share your entries between laptops.'),
+    boxes.length > 0 && h('p', { class: 'hint' }, 'First time on this laptop: fill in these three, then sign in.'),
+    boxes,
+    h('button', { type: 'submit', class: 'primary' }, 'Sign in with Google'),
+    message,
+    h('button', { type: 'button', class: 'ghost', onclick: close }, 'Continue without signing in'));
+  $('#welcome').replaceChildren(form);
+  $('#welcome').hidden = false;
+  document.body.classList.add('welcoming');
 }
 
 // ---------- settings ----------
@@ -524,6 +626,74 @@ function chart(title, rows, paired) {
       h('div', { class: 'track' }, paired && bar(inn, 'in', 'Money in'), bar(out, '', 'Money out')),
       h('span', {}, paired ? [money(inn), h('br'), money(out)] : money(out))))
       : h('p', { class: 'empty' }, 'Nothing added yet.'));
+}
+
+function svg(tag, attrs, ...kids) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  el.append(...kids);
+  return el;
+}
+const hover = text => svg('title', {}, text); // shown when the mouse rests on a shape
+
+// Money in beside money out for each month, the latest 12 at most.
+function monthChart(s) {
+  const { months, undated } = Calc.monthly(s.income, s.expenses);
+  const shown = months.slice(-12);
+  const notes = [
+    months.length > shown.length && 'Showing the latest 12 months.',
+    undated && `Left out: ${undated} ${undated === 1 ? 'entry' : 'entries'} without a date.`
+  ].filter(Boolean).join(' ');
+  const card = (...kids) => h('div', { class: 'card' }, h('h2', {}, 'Month by month'), ...kids, notes && h('p', { class: 'hint' }, notes));
+  if (!shown.length) return card(h('p', { class: 'empty' }, 'No entries with a date yet.'));
+  const W = 640, left = 70, base = 232, top = 14;
+  // A round step, so the four lines read as whole amounts.
+  const most = Math.max(1, ...shown.flatMap(m => [m.in, m.out]));
+  const size = 10 ** Math.floor(Math.log10(most / 4));
+  const step = [1, 2, 2.5, 5, 10].map(x => x * size).find(x => x * 4 >= most);
+  const y = v => base - Math.max(0, v) / (step * 4) * (base - top);
+  const slot = (W - left) / Math.max(shown.length, 5);
+  const width = Math.min(30, slot * 0.36);
+  const years = new Set(shown.map(m => m.month.slice(0, 4))).size > 1;
+  const name = month => new Date(month + '-15').toLocaleString('en-IN', years ? { month: 'short', year: '2-digit' } : { month: 'short' });
+  const bar = (x, v, side, label) => {
+    const up = y(v), r = Math.min(4, base - up);
+    return svg('path', { class: side, d: `M${x} ${base}V${up + r}q0 ${-r} ${r} ${-r}h${width - 2 * r}q${r} 0 ${r} ${r}V${base}Z` }, hover(`${label}: ${money(v)}`));
+  };
+  const plot = svg('svg', { class: 'months', viewBox: `0 0 ${W} 262` });
+  for (let i = 0; i <= 4; i++) {
+    plot.append(svg('line', { x1: left, x2: W, y1: y(step * i), y2: y(step * i) }),
+      svg('text', { x: left - 8, y: y(step * i) + 4, 'text-anchor': 'end' }, money(step * i)));
+  }
+  shown.forEach((m, i) => {
+    const mid = left + slot * (i + 0.5);
+    plot.append(bar(mid - width - 1, m.in, 'in', `${name(m.month)}, money in`), bar(mid + 1, m.out, 'out', `${name(m.month)}, money out`),
+      svg('text', { class: 'month', x: mid, y: base + 20, 'text-anchor': 'middle' }, name(m.month)));
+  });
+  return card(h('div', { class: 'legend' }, ['in', 'out'].map(k => h('span', {}, h('i', { class: 'fill ' + (k === 'in' ? 'in' : '') }), k === 'in' ? 'Money in' : 'Money out'))), plot);
+}
+
+// A ring showing how much of the money in is from kits, classes and everything else.
+function sourceRing(s) {
+  const parts = INCOME_PARTS.map(([key, name]) => ({ key, name, value: s.income.filter(r => incomeKind(r) === key).reduce((t, r) => t + Calc.num(r.data.amount), 0) }))
+    .filter(p => p.value > 0);
+  const card = body => h('div', { class: 'card' }, h('h2', {}, 'Where the money comes from'), body);
+  if (!parts.length) return card(h('p', { class: 'empty' }, 'No income added yet.'));
+  const total = parts.reduce((t, p) => t + p.value, 0);
+  const share = p => `${Math.round(p.value / total * 100)}%`;
+  const R = 76, around = 2 * Math.PI * R, gap = parts.length > 1 ? 2 : 0;
+  let at = 0;
+  const ring = svg('svg', { class: 'ring', viewBox: '0 0 200 200' });
+  for (const p of parts) {
+    const length = p.value / total * around;
+    ring.append(svg('circle', { class: p.key, cx: 100, cy: 100, r: R, transform: 'rotate(-90 100 100)',
+      'stroke-dasharray': `${Math.max(0, length - gap)} ${around}`, 'stroke-dashoffset': -at }, hover(`${p.name}: ${money(p.value)} (${share(p)})`)));
+    at += length;
+  }
+  ring.append(svg('text', { class: 'small', x: 100, y: 94, 'text-anchor': 'middle' }, 'Money in'),
+    svg('text', { class: 'total', x: 100, y: 118, 'text-anchor': 'middle' }, money(total)));
+  return card(h('div', { class: 'donut' }, ring,
+    h('div', {}, parts.map(p => h('div', { class: 'key' }, h('i', { class: p.key }), h('b', {}, p.name), h('span', {}, `${money(p.value)} · ${share(p)}`))))));
 }
 
 // An expense with two labels counts under both.
@@ -713,7 +883,7 @@ function overview() {
   const s = Calc.stats(S.records, ids, ui.from, ui.to);
   const date = key => h('input', { type: 'date', value: ui[key], onchange: e => { ui[key] = e.target.value; render(); } });
   const bar = h('div', { class: 'bar' },
-    ['All', ...new Set(events().map(e => e.data.kind))].map(k => h('button', { class: 'chip' + (ui.kind === k ? ' on' : ''), onclick: () => { ui.kind = k; render(); } }, k)),
+    ['All', ...new Set(events().map(e => e.data.kind).filter(Boolean))].map(k => h('button', { class: 'chip' + (ui.kind === k ? ' on' : ''), onclick: () => { ui.kind = k; render(); } }, k)),
     'From', date('from'), 'to', date('to'),
     dated && h('button', { onclick: () => { ui.from = ui.to = ''; render(); } }, 'Clear dates'),
     h('button', { class: 'push', onclick: () => openExport(ids, `Overview ${ui.kind} ${today()}`, ui.from, ui.to) }, 'Export'));
@@ -724,6 +894,8 @@ function overview() {
   }
   const rows = list.map(e => ({ e, s: Calc.stats(S.records, [e.id], ui.from, ui.to) }));
   return [bar, tiles(s, dated),
+    stillToPay(ids),
+    h('div', { class: 'cards' }, monthChart(s), sourceRing(s)),
     h('div', { class: 'cards' },
       chart('By event', rows.map(x => [x.e.data.name, x.s.spent, x.s.received]), true),
       chart('Spending by label', byLabel(s.expenses))),
@@ -758,7 +930,8 @@ function editableRow(type, eventId, r, specs, extras) {
       await saveEntry(type, eventId, r, get);
       delete ui.drafts[r.id];
       await refresh();
-    } catch (e) { fail(e); }
+      return true;
+    } catch (e) { fail(e); return false; }
   };
   const boxFor = sp => {
     // Plain text goes in a box that grows downwards, so all of it can be read.
@@ -777,7 +950,8 @@ function editableRow(type, eventId, r, specs, extras) {
     return { box, el };
   };
   const main = specs.filter(sp => !UNDER_MORE.includes(sp.name));
-  main.splice(2, 0, ...main.splice(main.findIndex(sp => sp.name === 'label'), 1));
+  const labelAt = main.findIndex(sp => sp.name === 'label');
+  if (labelAt >= 0) main.splice(2, 0, ...main.splice(labelAt, 1));
   const hidden = specs.filter(sp => UNDER_MORE.includes(sp.name));
   words.push(...hidden.map(sp => String(start(sp.name) ?? ''))); // Search looks under "More" too
   const cells = main.map(sp => {
@@ -802,7 +976,57 @@ function editableRow(type, eventId, r, specs, extras) {
     h('td', { class: 'num' }, saveButton, ' ', moreButton || null, ' ',
       h('button', { class: 'small ghost danger', onclick: () => confirmBox('Delete this entry?', 'It will be removed from both laptops after they sync.', () => window.api.remove(r.id)) }, 'Delete')));
   mark();
-  return { row, main, text: [...words, ...extras.map(c => c[1](r))].join('\n').toLowerCase() };
+  return { row, main, commit, text: [...words, ...extras.map(c => c[1](r))].join('\n').toLowerCase() };
+}
+
+// The expense made by ticking has an id worked out from the item, so two laptops cannot make two.
+async function setPaid(id, done) {
+  const item = S.records.find(r => r.id === id);
+  const { payee, what, amount } = item.data;
+  await window.api.put({ id, type: 'topay', eventId: item.eventId, data: { ...item.data, paid: done } });
+  if (!done) await window.api.remove('paid-' + id);
+  else await window.api.put({ id: 'paid-' + id, type: 'expense', eventId: item.eventId, data: {
+    date: today(), item: what || payee, quantity: '', rate: '', amount, paidBy: '', notes: `Paid to ${payee}`, labels: [], custom: {}, added: Date.now() } });
+  await refresh();
+}
+
+// A To pay row: a tick box in front. A paid one is crossed out and cannot be typed in until unticked.
+function payRow(eventId, r, specs) {
+  const tick = h('input', { type: 'checkbox', name: 'paid', 'aria-label': `Paid ${r.data.payee}`, title: r.data.paid ? 'Untick if not paid after all' : 'Tick when paid' });
+  tick.checked = !!r.data.paid;
+  if (!r.data.paid) {
+    const x = editableRow('topay', eventId, r, specs, []);
+    tick.addEventListener('change', async () => {
+      if (!await x.commit()) { tick.checked = false; return; } // anything typed in the row is saved first
+      await setPaid(r.id, true).catch(fail);
+      toast('Added to Expenses');
+    });
+    x.row.prepend(h('td', { class: 'tick' }, tick));
+    return x;
+  }
+  tick.addEventListener('change', () => setPaid(r.id, false).then(() => toast('Taken out of Expenses')).catch(fail));
+  const value = sp => {
+    const v = sp.custom ? (r.data.custom || {})[sp.name.slice(2)] : r.data[sp.name];
+    return sp.kind === 'date' ? niceDate(v) : sp.name === 'amount' ? money(Calc.num(v)) : String(v ?? '');
+  };
+  const row = h('tr', { class: 'paid' }, h('td', { class: 'tick' }, tick),
+    specs.map(sp => h('td', { class: sp.kind === 'number' ? 'num' : '' }, value(sp))),
+    h('td', { class: 'num' }, h('button', { class: 'small ghost danger', onclick: () => confirmBox('Remove from this list?', 'The payment stays under Expenses.', () => window.api.remove(r.id)) }, 'Delete')));
+  return { row, main: specs, text: specs.map(value).join('\n').toLowerCase() };
+}
+
+// Unpaid items from every tab being looked at, soonest first.
+function stillToPay(ids) {
+  const list = S.records.filter(r => r.type === 'topay' && !r.data.paid && ids.includes(r.eventId))
+    .sort((a, b) => byDate(1)(a, b) || added(a) - added(b));
+  if (!list.length) return null;
+  const where = r => (events().find(e => e.id === r.eventId) || { data: {} }).data.name;
+  return h('div', { class: 'card owed' }, h('h2', {}, `Still to pay: ${money(list.reduce((t, r) => t + Calc.num(r.data.amount), 0))}`),
+    table([['Pay to'], ['For what'], ['Event'], ['Pay by'], ['Amount', 'num']], list.map(r => {
+      const late = r.data.due && r.data.due < today();
+      return h('tr', {}, h('td', {}, r.data.payee), h('td', {}, r.data.what || ''), h('td', {}, where(r)),
+        h('td', { class: late ? 'bad' : '' }, niceDate(r.data.due) + (late ? ' (overdue)' : '')), h('td', { class: 'num' }, money(Calc.num(r.data.amount))));
+    })));
 }
 
 // Which part of Income an entry belongs in. Its labels decide first.
@@ -817,12 +1041,14 @@ const INCOME_PARTS = [['kits', 'Kits'], ['classes', 'Classes'], ['other', 'Other
 const added = r => r.data.added || r.updatedAt;
 const byText = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { sensitivity: 'base' });
 // Entries without a date go last, whichever way round.
-const byDate = way => (a, b) => (!a.data.date - !b.data.date) || way * byText(a.data.date, b.data.date);
+const dateOf = r => r.data.date || r.data.due || '';
+const byDate = way => (a, b) => (!dateOf(a) - !dateOf(b)) || way * byText(dateOf(a), dateOf(b));
 function sortsFor(type) {
   const amount = r => isPerson(type) ? paid(r.id) : Calc.num(r.data.amount);
-  const name = r => isPerson(type) ? personName(r) : type === 'expense' ? r.data.item : r.data.source;
+  const name = r => isPerson(type) ? personName(r) : type === 'expense' ? r.data.item : type === 'topay' ? r.data.payee : r.data.source;
   return [
-    ...(isPerson(type) ? [] : [['date-new', 'Date: newest first', byDate(-1)], ['date-old', 'Date: oldest first', byDate(1)]]),
+    ...(isPerson(type) ? [] : type === 'topay' ? [['due-soon', 'Pay by: soonest first', byDate(1)], ['due-late', 'Pay by: latest first', byDate(-1)]]
+      : [['date-new', 'Date: newest first', byDate(-1)], ['date-old', 'Date: oldest first', byDate(1)]]),
     ['added-new', 'Latest added first', (a, b) => added(b) - added(a)],
     ['added-old', 'Oldest added first', (a, b) => added(a) - added(b)],
     ['amount-high', 'Amount: high to low', (a, b) => amount(b) - amount(a)],
@@ -836,7 +1062,7 @@ function listView(type, event) {
   const sorts = sortsFor(type);
   const [sortKey, , compare] = sorts.find(x => x[0] === ui.sort) || sorts[0];
   const all = S.records.filter(r => r.type === type && r.eventId === event.id)
-    .sort((a, b) => compare(a, b) || added(b) - added(a));
+    .sort((a, b) => (!!a.data.paid - !!b.data.paid) || compare(a, b) || added(b) - added(a)); // paid ones go last
   const arrange = h('select', { class: 'push', 'aria-label': 'Arrange by', title: 'Arrange by', onchange: e => { ui.sort = e.target.value; localStorage.setItem('sort', ui.sort); render(); } },
     sorts.map(([value, text]) => h('option', { value }, text)));
   arrange.value = sortKey;
@@ -851,11 +1077,12 @@ function listView(type, event) {
   const extras = isPerson(type) && all.some(r => paid(r.id) !== Calc.num((ownPayment(r.id) || { data: {} }).data.amount)) ? [['Total paid', paidColumn[1], 'num']] : [];
   const holder = h('div', { class: type === 'income' ? '' : 'card' });
   const rows = all.map(r => {
+    if (type === 'topay') return payRow(event.id, r, specs);
     const part = type === 'income' ? incomeKind(r) : null;
     const columns = part === 'classes' ? specs.map(sp => sp.name === 'quantity' ? { ...sp, head: 'Children' } : sp) : specs;
     return { ...editableRow(type, event.id, r, columns, extras), part, amount: Calc.num(r.data.amount) };
   });
-  const tableOf = list => table([...list[0].main.map(sp => [sp.head || sp.label.split(' (')[0], `col-${sp.name}${sp.kind === 'number' ? ' num' : ''}`]), ...extras.map(c => [c[0], c[2]]), ['']], list.map(x => x.row));
+  const tableOf = list => table([...(type === 'topay' ? [['Paid?', 'tick']] : []), ...list[0].main.map(sp => [sp.head || sp.label.split(' (')[0], `col-${sp.name}${sp.kind === 'number' ? ' num' : ''}`]), ...extras.map(c => [c[0], c[2]]), ['']], list.map(x => x.row));
   const draw = () => {
     const q = ui.search.toLowerCase();
     const shown = rows.filter(x => !q || x.text.includes(q));
@@ -885,13 +1112,13 @@ function eventView(event) {
   const s = Calc.stats(S.records, [event.id]);
   const fixed = event.id === CLASSES.id; // cannot be renamed or deleted
   const tools = h('div', { class: 'bar tools' },
-    h('button', { class: 'push', onclick: () => editFields(event.id, ui.section === 'dashboard' ? 'expense' : ui.section) }, 'Your own fields'),
-    h('button', { onclick: () => editLabels(event.id) }, 'Edit labels'),
+    h('button', { class: 'push', onclick: () => editFields(event.id, ui.section === 'dashboard' ? 'expense' : ui.section) }, 'Your fields'),
+    h('button', { onclick: () => editLabels() }, 'Edit labels'),
     h('button', { onclick: () => openImport(event.id) }, 'Import'),
     h('button', { onclick: () => openExport([event.id], event.data.name) }, 'Export'),
     !fixed && h('button', { class: 'ghost', onclick: () => editEvent(event) }, 'Rename'),
     !fixed && h('button', { class: 'ghost danger', onclick: () => confirmBox(`Delete "${event.data.name}"?`, 'All its expenses, income and customers will be deleted on both laptops.', async () => { await window.api.remove(event.id); ui.tab = 'overview'; }) }, 'Delete'));
-  const names = { dashboard: 'Dashboard', expense: 'Expenses', income: 'Income', buyer: 'Kit buyers', student: 'Class students' };
+  const names = { dashboard: 'Dashboard', expense: 'Expenses', topay: 'To pay', income: 'Income', buyer: 'Kit buyers', student: 'Class students' };
   const bar = h('div', { class: 'bar' },
     ['dashboard', ...sectionsFor(event.id)].map(k =>
       h('button', { class: 'chip' + (ui.section === k ? ' on' : ''), onclick: () => { ui.section = k; ui.search = ''; render(); } }, names[k])));
@@ -920,4 +1147,7 @@ function render() {
 $('#settings').addEventListener('click', openSettings);
 window.api.onChanged(refresh);
 window.api.onStatus(status => { S.status = status; renderStatus(); });
-refresh().then(() => { if (S.loadError) toast(S.loadError); });
+refresh().then(() => {
+  if (!S.account) showWelcome();
+  if (S.loadError) toast(S.loadError);
+});
