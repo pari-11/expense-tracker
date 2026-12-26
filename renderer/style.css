@@ -48,15 +48,6 @@ main { padding:22px 24px; max-width:1500px; margin:0 auto; }
 .bad b, td.bad { color:var(--bad); }
 .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:14px; margin-bottom:16px; }
 div.card.people { margin-top:16px; }
-div.card.part { margin-bottom:16px; }
-.part .bar { margin-bottom:8px; }
-.part h2 { margin:0; }
-/* Fixed widths, so the Kits and Classes tables line up and the space is shared evenly. */
-.part table { table-layout:fixed; min-width:960px; }
-.part th.col-date { width:180px; }
-.part th.col-quantity, .part th.col-amount { width:120px; }
-.part th:last-child { width:170px; }
-.part th.num, .part td.edit.number input { text-align:left; }
 div.bar.people { margin:16px 0 0; }
 div.bar.people input { width:320px; }
 h2 { font-size:15px; margin:0 0 12px; color:var(--accent); }
@@ -145,21 +136,6 @@ hr { border:0; border-top:1px solid var(--line); margin:18px 0; }
 .months text.month { fill:var(--ink); font-size:13px; }
 .months path.in { fill:var(--in); }
 .months path.out { fill:var(--out); }
-.donut { display:flex; flex-wrap:wrap; gap:28px; align-items:center; justify-content:center; }
-.ring { width:190px; height:190px; }
-.ring circle { fill:none; stroke-width:28; }
-.ring text { fill:var(--ink); }
-.ring text.small { fill:var(--muted); font-size:12px; }
-.ring text.total { font-size:20px; font-weight:700; }
-.ring .kits { stroke:#2a78d6; }
-.ring .classes { stroke:#1baa8a; }
-.ring .other { stroke:#8a5cc2; }
-.key { display:flex; align-items:center; gap:8px; margin:10px 0; }
-.key i { width:12px; height:12px; border-radius:3px; }
-.key i.kits { background:#2a78d6; }
-.key i.classes { background:#1baa8a; }
-.key i.other { background:#8a5cc2; }
-
 /* Welcome (sign-in) screen */
 body.welcoming header, body.welcoming main { display:none; }
 #welcome:not([hidden]) { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; background:var(--accent); }

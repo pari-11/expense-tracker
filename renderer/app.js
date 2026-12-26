@@ -232,7 +232,7 @@ const SECTIONS = {
     tab: 'income', one: 'income',
     specs: eventId => [
       { name: 'date', label: 'Date', kind: 'date' },
-      { name: 'source', label: 'Source (what it was, e.g. the kit or class name)', head: 'Source', required: true, suggest: sources(eventId) },
+      { name: 'source', label: 'Source (what the money was for, e.g. a kit, a class or a registration fee)', head: 'Source', required: true, suggest: sources(eventId) },
       { name: 'payer', label: "Who paid (child's or parent's name)", head: 'Who paid', kind: 'text' },
       { name: 'quantity', label: 'Quantity (kits, or number of children)', head: 'Quantity', kind: 'number' },
       { name: 'amount', label: 'Total amount (₹)', head: 'Amount', kind: 'number', required: true },
@@ -624,14 +624,14 @@ function tiles(s, dated) {
 }
 
 // Horizontal bars. Each row is [label, out] or [label, out, in].
-function chart(title, rows, paired) {
+function chart(title, rows, paired, tone = '') {
   const max = Math.max(1, ...rows.flatMap(r => r.slice(1)));
   const bar = (v, cls, name) => h('div', { class: 'fill ' + cls, width: (v / max * 100) + '%', title: `${name}: ${money(v)}` });
   return h('div', { class: 'card' }, h('h2', {}, title),
     paired && h('div', { class: 'legend' }, ['in', 'out'].map(k => h('span', {}, h('i', { class: 'fill ' + (k === 'in' ? 'in' : '') }), k === 'in' ? 'Money in' : 'Money out'))),
     rows.length ? rows.map(([label, out, inn]) => h('div', { class: 'row' },
       h('span', { title: label }, label),
-      h('div', { class: 'track' }, paired && bar(inn, 'in', 'Money in'), bar(out, '', 'Money out')),
+      h('div', { class: 'track' }, paired && bar(inn, 'in', 'Money in'), bar(out, tone, tone ? 'Money in' : 'Money out')),
       h('span', {}, paired ? [money(inn), h('br'), money(out)] : money(out))))
       : h('p', { class: 'empty' }, 'Nothing added yet.'));
 }
@@ -681,30 +681,6 @@ function monthChart(s) {
   return card(h('div', { class: 'legend' }, ['in', 'out'].map(k => h('span', {}, h('i', { class: 'fill ' + (k === 'in' ? 'in' : '') }), k === 'in' ? 'Money in' : 'Money out'))), plot);
 }
 
-// A ring showing how much of the money in is from kits, classes and everything else.
-function sourceRing(s) {
-  const parts = INCOME_PARTS.map(([key, name]) => ({ key, name, value: s.income.filter(r => incomeKind(r) === key).reduce((t, r) => t + Calc.num(r.data.amount), 0) }))
-    .filter(p => p.value > 0);
-  const card = body => h('div', { class: 'card' }, h('h2', {}, 'Where the money comes from'), body);
-  if (!parts.length) return card(h('p', { class: 'empty' }, 'No income added yet.'));
-  const total = parts.reduce((t, p) => t + p.value, 0);
-  const share = p => `${Math.round(p.value / total * 100)}%`;
-  const R = 76, around = 2 * Math.PI * R, gap = parts.length > 1 ? 2 : 0;
-  let at = 0;
-  const ring = svg('svg', { class: 'ring', viewBox: '0 0 200 200' });
-  for (const p of parts) {
-    const length = p.value / total * around;
-    ring.append(svg('circle', { class: p.key, cx: 100, cy: 100, r: R, transform: 'rotate(-90 100 100)',
-      'stroke-dasharray': `${Math.max(0, length - gap)} ${around}`, 'stroke-dashoffset': -at }, hover(`${p.name}: ${money(p.value)} (${share(p)})`)));
-    at += length;
-  }
-  ring.append(svg('text', { class: 'small', x: 100, y: 94, 'text-anchor': 'middle' }, 'Money in'),
-    svg('text', { class: 'total', x: 100, y: 118, 'text-anchor': 'middle' }, money(total)));
-  return card(h('div', { class: 'donut' }, ring,
-    h('div', {}, parts.map(p => h('div', { class: 'key' }, h('i', { class: p.key }), h('b', {}, p.name), h('span', {}, `${money(p.value)} · ${share(p)}`))))));
-}
-
-// An expense with two labels counts under both.
 const byLabel = list => Calc.groupBy(list.flatMap(r => (labelsIn(r).length ? labelsIn(r) : ['']).map(label => ({ data: { label, amount: r.data.amount } }))), 'label');
 
 // Money in and out under each label, as [label, out, in].
@@ -903,7 +879,7 @@ function overview() {
   const rows = list.map(e => ({ e, s: Calc.stats(S.records, [e.id], ui.from, ui.to) }));
   return [bar, tiles(s, dated),
     stillToPay(ids),
-    h('div', { class: 'cards' }, monthChart(s), sourceRing(s)),
+    h('div', { class: 'cards' }, monthChart(s), chart('Where the money comes from', byLabel(s.income), false, 'in')),
     h('div', { class: 'cards' },
       chart('By event', rows.map(x => [x.e.data.name, x.s.spent, x.s.received]), true),
       chart('Spending by label', byLabel(s.expenses))),
@@ -1038,14 +1014,6 @@ function stillToPay(ids) {
     })));
 }
 
-// Which part of Income an entry belongs in. Its labels decide first.
-function incomeKind(r) {
-  if (r.eventId === CLASSES.id) return 'classes';
-  const person = S.records.find(p => p.id === r.data.personId);
-  return labelsIn(r).includes('Kit sale') || (person && person.type === 'buyer') ? 'kits' : 'other';
-}
-const INCOME_PARTS = [['kits', 'Kits'], ['classes', 'Classes'], ['other', 'Other']];
-
 // Ways to arrange a list. "added" is when the entry was first made, which editing does not change.
 const added = r => r.data.added || r.updatedAt;
 const byText = (a, b) => String(a || '').localeCompare(String(b || ''), undefined, { sensitivity: 'base' });
@@ -1084,13 +1052,13 @@ function listView(type, event) {
   ];
   // Worked-out numbers, which cannot be typed over.
   const extras = isPerson(type) && all.some(r => paid(r.id) !== Calc.num((ownPayment(r.id) || { data: {} }).data.amount)) ? [['Total paid', paidColumn[1], 'num']] : [];
-  const holder = h('div', { class: type === 'income' ? '' : 'card' });
+  const holder = h('div', { class: 'card' });
+  // In Classes an income's quantity is a number of children.
+  const columns = type === 'income' && event.id === CLASSES.id ? specs.map(sp => sp.name === 'quantity' ? { ...sp, head: 'Children' } : sp) : specs;
   const build = r => {
     const info = { r, labels: labelsIn(r), amount: isPerson(type) ? paid(r.id) : Calc.num(r.data.amount) };
     if (type === 'topay') return { ...payRow(event.id, r, specs), ...info };
-    const part = type === 'income' ? incomeKind(r) : null;
-    const columns = part === 'classes' ? specs.map(sp => sp.name === 'quantity' ? { ...sp, head: 'Children' } : sp) : specs;
-    return { ...editableRow(type, event.id, r, columns, extras), ...info, part };
+    return { ...editableRow(type, event.id, r, columns, extras), ...info };
   };
   const rows = all.map(build);
   const tableOf = list => table([...(type === 'topay' ? [['Paid?', 'tick']] : []), ...list[0].main.map(sp => [sp.head || sp.label.split(' (')[0], `col-${sp.name}${sp.kind === 'number' ? ' num' : ''}`]), ...extras.map(c => [c[0], c[2]]), ['']], list.map(x => x.row));
@@ -1112,20 +1080,10 @@ function listView(type, event) {
   const draw = () => {
     const q = ui.search.toLowerCase();
     const shown = rows.filter(x => !q || x.text.includes(q));
-    if (type !== 'income') {
-      holder.className = grouped() && shown.length ? '' : 'card';
-      holder.replaceChildren(...(shown.length
-        ? (grouped() ? byLabel(shown).map(g => h('div', { class: 'card' }, g)) : [tableOf(shown)])
-        : [h('p', { class: 'empty' }, all.length ? 'Nothing matches your search.' : `No ${section.tab} yet. Press "+ Add ${section.one}".`)]));
-      return;
-    }
-    holder.replaceChildren(...INCOME_PARTS.map(([part, title]) => {
-      const list = shown.filter(x => x.part === part);
-      if (part !== (event.id === CLASSES.id ? 'classes' : 'kits') && !list.length) return null;
-      return h('div', { class: 'card part' },
-        h('div', { class: 'bar' }, h('h2', {}, `${title}: ${total(list)}`)),
-        list.length ? (grouped() ? byLabel(list) : tableOf(list)) : h('p', { class: 'empty' }, q ? 'Nothing matches your search.' : 'Nothing here yet.'));
-    }).filter(Boolean));
+    holder.className = grouped() && shown.length ? '' : 'card';
+    holder.replaceChildren(...(shown.length
+      ? (grouped() ? byLabel(shown).map(g => h('div', { class: 'card' }, g)) : [tableOf(shown)])
+      : [h('p', { class: 'empty' }, all.length ? 'Nothing matches your search.' : `No ${section.tab} yet. Press "+ Add ${section.one}".`)]));
   };
   const views = h('span', { class: 'views', role: 'group', 'aria-label': 'View' }, [['', 'All together'], ['label', 'By label']].map(([value, text]) =>
     h('button', { type: 'button', class: ui.view === value ? 'chip on' : 'chip', 'aria-pressed': String(ui.view === value),
