@@ -22,6 +22,7 @@ async function okToLeave() {
   asking = true;
   const page = code => win.webContents.executeJavaScript(code);
   try {
+    await page('flushNotes()'); // notes save themselves; do the last of them now
     if (!await page('unsavedCount()')) return true;
     const answer = dialog.showMessageBoxSync(win, {
       type: 'question', buttons: ['Save', "Don't save", 'Cancel'], defaultId: 0, cancelId: 2, noLink: true,

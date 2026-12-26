@@ -1583,6 +1583,110 @@ function renderUpdate() {
 }
 const restartToUpdate = () => window.api.restartToUpdate(); // unsaved changes are asked about first
 
+// ---------- notes ----------
+// Sticky notes on a board, the same on every tab. Each is a record of its own and saves by itself.
+const NOTE_COLORS = [['Yellow', '#fdf0a6'], ['Pink', '#ffd6e0'], ['Green', '#d3f2c2'], ['Blue', '#cfe6ff'], ['Orange', '#ffdfb8'], ['Purple', '#e6d9ff']];
+const NOTE_WIDTH = 240;
+const stickies = () => S.records.filter(r => r.type === 'field' && r.data.builtin === '_note').sort((a, b) => a.updatedAt - b.updatedAt); // last touched on top
+const typed = {}; // text not saved yet, by note
+let noteTimer;
+let noteQueue = Promise.resolve(); // one change at a time, each seeing the one before
+const noteJob = job => {
+  const done = noteQueue.then(job).then(async () => { S = await window.api.state(); });
+  noteQueue = done.catch(() => {});
+  return done;
+};
+const saveNote = (id, patch = {}) => noteJob(async () => {
+  const r = S.records.find(x => x.id === id);
+  const text = typed[id];
+  if (r) await window.api.put({ id, type: 'field', eventId: 'shared', data: { ...r.data, ...(text == null ? {} : { text }), ...patch } });
+  if (typed[id] === text) delete typed[id]; // unless more was typed meanwhile
+});
+async function flushNotes() {
+  clearTimeout(noteTimer);
+  await Promise.all(Object.keys(typed).map(id => saveNote(id)));
+  return true;
+}
+
+// The first place on a grid with no note near it.
+function freeSpot() {
+  const across = Math.max(1, Math.floor($('#view').clientWidth / (NOTE_WIDTH + 20)));
+  for (let n = 0; ; n++) {
+    const x = (n % across) * (NOTE_WIDTH + 20), y = Math.floor(n / across) * 230;
+    if (!stickies().some(r => Math.abs(r.data.x - x) < 120 && Math.abs(r.data.y - y) < 110)) return { x, y };
+  }
+}
+async function addNote() {
+  const id = crypto.randomUUID();
+  await noteJob(() => window.api.put({ id, type: 'field', eventId: 'shared', data: { builtin: '_note', text: '', color: NOTE_COLORS[0][1], ...freeSpot() } }));
+  render();
+  $('#note-' + id).focus();
+}
+
+function stickyNote(r) {
+  const note = h('div', { class: 'sticky' });
+  const place = (x, y) => {
+    note.style.left = `min(${x}px, calc(100% - ${NOTE_WIDTH}px))`; // never off the side of a smaller screen
+    note.style.top = y + 'px';
+  };
+  place(r.data.x, r.data.y);
+  note.style.background = r.data.color;
+  const change = patch => saveNote(r.id, patch).then(render).catch(fail);
+  const move = (x, y) => change({ x: Math.max(0, Math.round(x)), y: Math.max(0, Math.round(y)) });
+  const handle = h('button', { type: 'button', class: 'handle', 'aria-label': 'Move note', title: 'Hold and drag to move', onkeydown: e => {
+    const step = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    move(note.offsetLeft + step[0], note.offsetTop + step[1]);
+  } }, '\u283F');
+  const colors = h('span', { class: 'dots' }, NOTE_COLORS.map(([name, color]) => {
+    const dot = h('button', { type: 'button', class: color === r.data.color ? 'on' : '', 'aria-label': name, title: name, onclick: () => change({ color }) });
+    dot.style.background = color;
+    return dot;
+  }));
+  const remove = h('button', { type: 'button', class: 'remove', 'aria-label': 'Delete note', title: 'Delete note', onclick: () => {
+    if (remove.textContent !== 'Sure?') { remove.textContent = 'Sure?'; return; }
+    delete typed[r.id];
+    noteJob(() => window.api.remove(r.id)).then(render).catch(fail);
+  } }, '\u00D7');
+  const bar = h('div', { class: 'grab' }, handle, colors, remove);
+  bar.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || (e.target !== handle && e.target.closest('button'))) return;
+    const left = note.offsetLeft, top = note.offsetTop;
+    const limit = note.parentElement.clientWidth - note.offsetWidth;
+    let x = left, y = top;
+    const drag = m => {
+      x = Math.min(limit, Math.max(0, left + m.clientX - e.clientX));
+      y = Math.max(0, top + m.clientY - e.clientY);
+      place(x, y);
+    };
+    const drop = () => {
+      dragged = null;
+      bar.removeEventListener('pointermove', drag);
+      if (x !== left || y !== top) move(x, y);
+    };
+    dragged = note; // entries arriving by sync wait until it is put down
+    note.parentElement.append(note);
+    bar.setPointerCapture(e.pointerId);
+    bar.addEventListener('pointermove', drag);
+    bar.addEventListener('lostpointercapture', drop, { once: true }); // however the drag ends
+  });
+  const text = h('textarea', { id: 'note-' + r.id, 'aria-label': 'Note', placeholder: 'Write here',
+    oninput: () => { typed[r.id] = text.value; clearTimeout(noteTimer); noteTimer = setTimeout(() => flushNotes().catch(fail), 600); },
+    onblur: () => flushNotes().catch(fail) });
+  text.value = typed[r.id] ?? r.data.text;
+  note.append(bar, text);
+  return note;
+}
+
+function notesView() {
+  const list = stickies();
+  const board = h('div', { class: 'board' }, list.map(stickyNote));
+  board.style.minHeight = Math.max(0, ...list.map(r => r.data.y + 280)) + 'px';
+  return [h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => addNote().catch(fail) }, '+ Add note'),
+    !list.length && h('span', { class: 'hint' }, 'No notes yet. Add one, then drag it anywhere.')), board];
+}
+
 // ---------- unsaved changes, asked about when the app is closed ----------
 const unsavedPopup = () => {
   const form = $('#modal').open && $('#modal form');
@@ -1622,13 +1726,13 @@ function typingAt() {
   const el = document.activeElement;
   if (!el || !$('#view').contains(el)) return null;
   const row = el.closest('tr[data-id]');
-  if (!row && el.id !== 'search') return null;
+  if (!row && el.id !== 'search' && !el.id.startsWith('note-')) return null;
   const nth = row ? [...$('#view').querySelectorAll(`tr[data-id="${row.dataset.id}"]`)].indexOf(row) : 0;
-  return { id: row && row.dataset.id, nth, label: el.getAttribute('aria-label'), start: el.selectionStart, end: el.selectionEnd };
+  return { id: row && row.dataset.id, box: el.id, scroll: el.scrollTop, nth, label: el.getAttribute('aria-label'), start: el.selectionStart, end: el.selectionEnd };
 }
 function typeAgain(at) {
   if (!at) return;
-  let el = $('#search');
+  let el = at.box && $('#' + at.box);
   if (at.id) {
     const rows = $('#view').querySelectorAll(`tr[data-id="${at.id}"]`);
     const row = rows[at.nth] || rows[0];
@@ -1636,12 +1740,14 @@ function typeAgain(at) {
   }
   if (!el) return;
   el.focus({ preventScroll: true });
+  el.scrollTop = at.scroll;
   if (typeof at.start === 'number') el.setSelectionRange(at.start, at.end);
 }
 
 function render() {
   const event = events().find(e => e.id === ui.tab);
-  if (!event) ui.tab = 'overview';
+  if (!event && ui.tab !== 'notes') ui.tab = 'overview';
+  $('#notes-tab').className = ui.tab === 'notes' ? 'on' : '';
   const tab = (id, label) => h('button', { class: ui.tab === id ? 'on' : '', title: label, onclick: () => { ui.tab = id; ui.section = 'dashboard'; ui.search = ''; render(); } }, label);
   // The stalls' tabs can be dragged into another order.
   const placeStalls = async ids => {
@@ -1659,7 +1765,7 @@ function render() {
   $('#tabs').replaceChildren(tab('overview', 'Overview'), tab(CLASSES.id, CLASSES.data.name), tab(KITS.id, KITS.data.name), ...stalls().map(stallTab),
     h('button', { onclick: () => editEvent() }, '+ New'));
   const at = typingAt();
-  $('#view').replaceChildren(...(event ? eventView(event) : overview()).filter(Boolean));
+  $('#view').replaceChildren(...(ui.tab === 'notes' ? notesView() : event ? eventView(event) : overview()).filter(Boolean));
   typeAgain(at);
   renderStatus();
   renderUpdate();
@@ -1667,6 +1773,7 @@ function render() {
 }
 
 $('#settings').addEventListener('click', openSettings);
+$('#notes-tab').addEventListener('click', () => { ui.tab = 'notes'; ui.search = ''; render(); });
 // A redraw in the middle of a drag would lose what is being dragged, so it waits.
 const arrived = () => dragged ? setTimeout(arrived, 500) : refresh();
 window.api.onChanged(arrived);

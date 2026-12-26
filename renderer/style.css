@@ -205,6 +205,17 @@ body.welcoming header, body.welcoming main { display:none; }
 #welcome:not([hidden]) { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; background:var(--accent); }
 #welcome form { width:420px; text-align:center; padding:28px; }
 #welcome img { width:100%; margin-bottom:6px; }
+.board { position:relative; min-height:calc(100vh - 230px); }
+.sticky { position:absolute; width:240px; border-radius:6px; box-shadow:0 4px 12px rgba(29,42,68,.18); padding:4px 8px 8px; }
+.sticky .grab { display:flex; align-items:center; gap:4px; cursor:grab; touch-action:none; user-select:none; }
+.sticky .grab button { border:0; background:transparent; padding:2px 4px; line-height:1; cursor:pointer; }
+.sticky .grab .handle { cursor:grab; opacity:.55; }
+.sticky .dots { display:flex; gap:4px; margin:0 auto; }
+.sticky .grab .dots button { width:16px; height:16px; padding:0; border-radius:50%; border:1px solid rgba(29,42,68,.35); }
+.sticky .grab .dots button.on { border:2px solid #1d2a44; }
+.sticky textarea { display:block; width:100%; min-height:130px; field-sizing:content; resize:none; border:0; background:transparent; padding:6px 4px; line-height:1.5; }
+.sticky textarea:focus, .sticky textarea:focus-visible { outline:none; } /* the cursor is enough on a note */
+#notes-tab.on { background:#fef8f1; color:#06325a; font-weight:600; }
 #welcome .damaged { width:420px; text-align:center; padding:28px; }
 #modal label.check { display:flex; align-items:center; gap:8px; }
 #modal label.check input { width:auto; }
