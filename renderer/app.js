@@ -1,6 +1,6 @@
 const $ = sel => document.querySelector(sel);
 let S = { records: [], status: { state: 'off' }, account: null };
-const ui = { tab: 'overview', section: 'dashboard', kind: 'All', from: '', to: '', search: '', drafts: {}, sort: localStorage.getItem('sort') || '' };
+const ui = { tab: 'overview', section: 'dashboard', kind: 'All', from: '', to: '', search: '', drafts: {}, sort: localStorage.getItem('sort') || '', view: localStorage.getItem('view') || '' };
 
 // Builds DOM nodes; text is never treated as HTML.
 function h(tag, props = {}, ...kids) {
@@ -101,25 +101,33 @@ function paint(el, color) {
   return el;
 }
 
-// Several labels: a tag for each with a cross, and a "+" list to add another.
+// The labels made in "Edit labels", each a button: tap to put it on the entry, tap again to take it off.
+// A table row shows only the ones the entry has, until "+" is pressed.
 function labelBox(spec, value) {
   const store = h('input', { type: 'hidden', name: spec.name });
   store.value = value || '[]';
-  const tags = h('span', { class: 'tags' });
-  const pick = h('select', { name: 'labelPick', class: 'pick', 'aria-label': 'Add a label', title: 'Add a label. Make new ones with "Edit labels".' });
-  const set = list => { store.value = JSON.stringify(list); draw(); store.dispatchEvent(new Event('input')); };
+  const chips = h('span', { class: 'picker' });
+  const more = h('button', { type: 'button', class: 'more', 'aria-label': 'Choose labels', title: 'Choose labels' }, '+');
   const draw = () => {
     const list = JSON.parse(store.value);
-    const rest = spec.options.filter(o => !list.includes(o));
-    tags.replaceChildren(...list.map(l => paint(h('span', { class: 'tag' }, l,
-      h('button', { type: 'button', 'aria-label': `Remove label ${l}`, onclick: () => set(list.filter(x => x !== l)) }, '×')), colorOf(l))));
-    pick.replaceChildren(h('option', { value: '' }, '+'), ...rest.map(o => h('option', { value: o }, o)));
-    pick.disabled = !rest.length;
+    chips.replaceChildren(...spec.options.map(label => {
+      const on = list.includes(label);
+      const chip = h('button', { type: 'button', class: on ? 'choice on' : 'choice', 'aria-label': label, 'aria-pressed': String(on), onclick: () => {
+        store.value = JSON.stringify(on ? list.filter(x => x !== label) : [...list, label]);
+        draw();
+        store.dispatchEvent(new Event('input'));
+      } }, label);
+      const color = colorOf(label);
+      if (on) return paint(chip, color);
+      if (color && color !== PLAIN) chip.style.borderColor = color;
+      return chip;
+    }));
   };
-  pick.addEventListener('change', () => { if (pick.value) set([...JSON.parse(store.value), pick.value]); });
+  more.addEventListener('click', () => { more.textContent = chips.classList.toggle('open') ? 'Done' : '+'; });
   store.redraw = draw;
   draw();
-  return h('div', { class: 'field' }, h('span', { class: 'caption' }, spec.label), tags, pick, store);
+  const none = !spec.options.length && h('span', { class: 'hint' }, 'No labels yet. Make them in "Edit labels".');
+  return h('div', { class: 'field' }, h('span', { class: 'caption' }, spec.label), chips, spec.options.length > 0 && more, none, store);
 }
 
 function input(spec, value) {
@@ -192,7 +200,7 @@ const cell = (column, r) => {
 const paidColumn = ['Paid', r => money(paid(r.id)), 'num'];
 const labelled = () => S.records.filter(r => (r.type in SECTIONS || r.type === 'label') && labelsIn(r).length);
 const labelsOf = () => [...new Set(labelled().flatMap(labelsIn))].sort((a, b) => a.localeCompare(b));
-const labelSpec = () => ({ name: 'label', label: 'Labels', head: 'Labels', kind: 'labels', options: [...new Set(['Kit', 'General', ...labelsOf()])] });
+const labelSpec = () => ({ name: 'label', label: 'Labels', head: 'Labels', kind: 'labels', options: labelsOf() });
 
 const SECTIONS = {
   expense: {
@@ -216,7 +224,8 @@ const SECTIONS = {
       { name: 'payee', label: 'Pay to', required: true },
       { name: 'what', label: 'For what', head: 'For what', kind: 'text' },
       { name: 'amount', label: 'Amount (₹)', head: 'Amount', kind: 'number', required: true },
-      { name: 'due', label: 'Pay by', kind: 'date' }
+      { name: 'due', label: 'Pay by', kind: 'date' },
+      labelSpec()
     ]
   },
   income: {
@@ -346,7 +355,7 @@ async function saveEntry(type, eventId, rec, get) {
     if (next.amount === '') throw new Error('Enter the amount, or a rate.');
   }
   next.added = rec ? added(rec) : Date.now();
-  next.labels = [...new Set([...JSON.parse(get('label') || '[]'), get('newLabel')].filter(Boolean))];
+  next.labels = JSON.parse(get('label') || '[]');
   delete next.label;
   delete next.category;
   delete next.activity;
@@ -363,9 +372,7 @@ const customSpecs = (eventId, type) => customFields(eventId, type).map(f => ({ n
 function editEntry(type, eventId, preset) {
   const start = entryValues({ date: today(), ...preset });
   const body = [
-    ...SECTIONS[type].specs(eventId).flatMap(sp => sp.name === 'label'
-      ? [input(sp, start('label')), input({ name: 'newLabel', label: 'Or type a new label' })]
-      : [input(sp, start(sp.name))]),
+    ...SECTIONS[type].specs(eventId).map(sp => input(sp, start(sp.name))),
     ...customSpecs(eventId, type).map(sp => input(sp)),
     ...(isPerson(type) ? paymentSpecs(type, eventId).map(sp => input(sp)) : [])
   ];
@@ -447,7 +454,8 @@ function editLabels() {
   const add = () => {
     const label = name.value.trim();
     if (!label) return name.focus();
-    if (labelsOf().includes(label)) return toast(`"${label}" is already there.`);
+    const same = labelsOf().find(l => l.toLowerCase() === label.toLowerCase());
+    if (same) return toast(`"${same}" is already there.`);
     save(() => setColor(label, chosen)).then(redraw);
   };
   name.addEventListener('keydown', enter(add));
@@ -986,7 +994,7 @@ async function setPaid(id, done) {
   await window.api.put({ id, type: 'topay', eventId: item.eventId, data: { ...item.data, paid: done } });
   if (!done) await window.api.remove('paid-' + id);
   else await window.api.put({ id: 'paid-' + id, type: 'expense', eventId: item.eventId, data: {
-    date: today(), item: what || payee, quantity: '', rate: '', amount, paidBy: '', notes: `Paid to ${payee}`, labels: [], custom: {}, added: Date.now() } });
+    date: today(), item: what || payee, quantity: '', rate: '', amount, paidBy: '', notes: `Paid to ${payee}`, labels: labelsIn(item), custom: {}, added: Date.now() } });
   await refresh();
 }
 
@@ -1007,6 +1015,7 @@ function payRow(eventId, r, specs) {
   tick.addEventListener('change', () => setPaid(r.id, false).then(() => toast('Taken out of Expenses')).catch(fail));
   const value = sp => {
     const v = sp.custom ? (r.data.custom || {})[sp.name.slice(2)] : r.data[sp.name];
+    if (sp.kind === 'labels') return labelsIn(r).join(', ');
     return sp.kind === 'date' ? niceDate(v) : sp.name === 'amount' ? money(Calc.num(v)) : String(v ?? '');
   };
   const row = h('tr', { class: 'paid' }, h('td', { class: 'tick' }, tick),
@@ -1076,33 +1085,55 @@ function listView(type, event) {
   // Worked-out numbers, which cannot be typed over.
   const extras = isPerson(type) && all.some(r => paid(r.id) !== Calc.num((ownPayment(r.id) || { data: {} }).data.amount)) ? [['Total paid', paidColumn[1], 'num']] : [];
   const holder = h('div', { class: type === 'income' ? '' : 'card' });
-  const rows = all.map(r => {
-    if (type === 'topay') return payRow(event.id, r, specs);
+  const build = r => {
+    const info = { r, labels: labelsIn(r), amount: isPerson(type) ? paid(r.id) : Calc.num(r.data.amount) };
+    if (type === 'topay') return { ...payRow(event.id, r, specs), ...info };
     const part = type === 'income' ? incomeKind(r) : null;
     const columns = part === 'classes' ? specs.map(sp => sp.name === 'quantity' ? { ...sp, head: 'Children' } : sp) : specs;
-    return { ...editableRow(type, event.id, r, columns, extras), part, amount: Calc.num(r.data.amount) };
-  });
+    return { ...editableRow(type, event.id, r, columns, extras), ...info, part };
+  };
+  const rows = all.map(build);
   const tableOf = list => table([...(type === 'topay' ? [['Paid?', 'tick']] : []), ...list[0].main.map(sp => [sp.head || sp.label.split(' (')[0], `col-${sp.name}${sp.kind === 'number' ? ' num' : ''}`]), ...extras.map(c => [c[0], c[2]]), ['']], list.map(x => x.row));
+  const total = list => money(list.reduce((sum, x) => sum + x.amount, 0));
+  const addNew = preset => editEntry(type, event.id, type === 'income' && event.id === CLASSES.id
+    ? { ...preset, labels: [...new Set(['Class fee', ...(preset.labels || [])])] } : preset);
+  // "By label": a block for each label in use, A to Z, then the entries with none. An entry with two
+  // labels is in both, so each block gets rows of its own.
+  const byLabel = list => [...labelsOf(), ''].map(label => {
+    const mine = list.filter(x => label ? x.labels.includes(label) : !x.labels.length);
+    if (!mine.length) return null;
+    const name = label ? paint(h('span', { class: 'tag' }, label), colorOf(label)) : h('span', { class: 'tag' }, 'No label');
+    return h('div', { class: 'group' },
+      h('div', { class: 'bar' }, h('h3', {}, name, ` ${mine.length} · ${total(mine)}`),
+        label && h('button', { class: 'small ghost', onclick: () => addNew({ labels: [label] }) }, `+ Add here`)),
+      tableOf(mine.map(x => build(x.r))));
+  }).filter(Boolean);
+  const grouped = () => ui.view === 'label';
   const draw = () => {
     const q = ui.search.toLowerCase();
     const shown = rows.filter(x => !q || x.text.includes(q));
     if (type !== 'income') {
-      holder.replaceChildren(shown.length
-        ? tableOf(shown)
-        : h('p', { class: 'empty' }, all.length ? 'Nothing matches your search.' : `No ${section.tab} yet. Press "+ Add ${section.one}".`));
+      holder.className = grouped() && shown.length ? '' : 'card';
+      holder.replaceChildren(...(shown.length
+        ? (grouped() ? byLabel(shown).map(g => h('div', { class: 'card' }, g)) : [tableOf(shown)])
+        : [h('p', { class: 'empty' }, all.length ? 'Nothing matches your search.' : `No ${section.tab} yet. Press "+ Add ${section.one}".`)]));
       return;
     }
     holder.replaceChildren(...INCOME_PARTS.map(([part, title]) => {
       const list = shown.filter(x => x.part === part);
       if (part !== (event.id === CLASSES.id ? 'classes' : 'kits') && !list.length) return null;
       return h('div', { class: 'card part' },
-        h('div', { class: 'bar' }, h('h2', {}, `${title}: ${money(list.reduce((sum, x) => sum + x.amount, 0))}`)),
-        list.length ? tableOf(list) : h('p', { class: 'empty' }, q ? 'Nothing matches your search.' : 'Nothing here yet.'));
+        h('div', { class: 'bar' }, h('h2', {}, `${title}: ${total(list)}`)),
+        list.length ? (grouped() ? byLabel(list) : tableOf(list)) : h('p', { class: 'empty' }, q ? 'Nothing matches your search.' : 'Nothing here yet.'));
     }).filter(Boolean));
   };
+  const views = h('span', { class: 'views', role: 'group', 'aria-label': 'View' }, [['', 'All together'], ['label', 'By label']].map(([value, text]) =>
+    h('button', { type: 'button', class: ui.view === value ? 'chip on' : 'chip', 'aria-pressed': String(ui.view === value),
+      onclick: () => { ui.view = value; localStorage.setItem('view', value); render(); } }, text)));
   draw();
   return [h('div', { class: 'bar' },
     h('button', { class: 'primary', onclick: () => editEntry(type, event.id, type === 'income' && event.id === CLASSES.id ? { labels: ['Class fee'] } : {}) }, `+ Add ${section.one}`),
+    views,
     arrange,
     h('input', { id: 'search', placeholder: 'Search', value: ui.search, oninput: e => { ui.search = e.target.value; draw(); } })),
     holder];

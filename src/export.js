@@ -48,7 +48,7 @@ async function buildWorkbook(records, { eventIds, from, to }) {
     ['Who paid', r => nameOfPerson(records.find(p => p.id === r.data.personId)) || r.data.payer || ''],
     ['Quantity', quantity], ['Amount', get('amount')], ['Labels', labels], ['Notes', get('notes')]]);
   section('To pay', 'topay', records.filter(r => r.type === 'topay' && eventIds.includes(r.eventId)), [['Pay to', get('payee')], ['For what', get('what')],
-    ['Amount', get('amount')], ['Pay by', get('due')], ['Paid', r => r.data.paid ? 'Yes' : 'No']]);
+    ['Amount', get('amount')], ['Pay by', get('due')], ['Paid', r => r.data.paid ? 'Yes' : 'No'], ['Labels', labels]]);
   for (const [title, type] of [['Kit buyers', 'buyer'], ['Class students', 'student']]) {
     section(title, type, records.filter(r => r.type === type && eventIds.includes(r.eventId)), [["Child's name", get('child')],
       ["Parent's name", get('parent')], ['Phone', get('phone')], ['Age', get('age')],

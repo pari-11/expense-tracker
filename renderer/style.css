@@ -88,10 +88,22 @@ td.edit input:focus, td.edit select:focus, td.edit textarea:focus { background:#
 td.label { min-width:150px; max-width:240px; }
 td.edit .field { margin:0; }
 td.edit .caption { display:none; }
-.tags .tag { margin:2px 4px 2px 0; white-space:normal; }
-.tag button { border:0; background:none; padding:0 0 0 5px; color:inherit; line-height:1; }
-select.pick { width:auto; padding:1px 6px; border-radius:99px; font-size:13px; }
-td.edit select.pick { field-sizing:content; min-width:0; width:auto; border-color:var(--line); }
+.views { display:inline-flex; gap:4px; }
+.group h3 { margin:0; font-size:14px; font-weight:600; }
+.group h3 .tag { font-size:14px; margin-right:6px; }
+.group .bar { margin-bottom:8px; }
+.card .group + .group { margin-top:18px; }
+.field { margin-bottom:12px; }
+.field .caption { display:block; font-size:13px; color:var(--muted); margin-bottom:6px; }
+.picker { display:flex; flex-wrap:wrap; gap:6px; }
+.picker .choice { border-radius:99px; border:2px solid var(--line); padding:3px 13px; font-size:14px; }
+.picker .choice.on::before { content:'\2713\00a0'; }
+.picker .choice.on:not([style]), .picker .choice.on:not([style]):hover { background:var(--accent); border-color:var(--accent); color:#fff; }
+.field .more { display:none; }
+td.edit .picker:not(.open) .choice:not(.on) { display:none; }
+td.edit .picker { display:inline-flex; gap:4px; vertical-align:middle; }
+td.edit .picker .choice { border-width:1px; padding:1px 9px; font-size:13px; }
+td.edit .more { display:inline-block; margin-left:4px; padding:1px 9px; border-radius:99px; font-size:13px; vertical-align:middle; }
 .new-label { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; padding-bottom:14px; margin-bottom:12px; border-bottom:1px solid var(--line); }
 .new-label input { flex:1; min-width:180px; background:#fff; }
 .label-row { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; margin-bottom:10px; }
