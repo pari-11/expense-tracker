@@ -1,7 +1,7 @@
 {
   "name": "stall-camp-tracker",
   "version": "1.0.0",
-  "description": "Expenses, income and kits for stalls and summer camps",
+  "description": "TrackWise: expense and data tracker for stalls, camps and classes",
   "author": "TrackWise",
   "main": "main.js",
   "private": true,
