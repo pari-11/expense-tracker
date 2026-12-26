@@ -90,8 +90,11 @@ const labelsIn = r => [...new Set([...(r.data.labels || [r.data.label, r.data.ca
 
 // Labels are the same on every tab. A label's colour is kept in a record of type "label"; the latest one wins.
 const PLAIN = '#eef2fa';
-const colorOf = label => (S.records.filter(r => r.type === 'label' && r.data.label === label)
-  .sort((a, b) => b.updatedAt - a.updatedAt)[0] || { data: {} }).data.color;
+const labelRecord = label => S.records.filter(r => r.type === 'label' && r.data.label === label)
+  .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+const colorOf = label => (labelRecord(label) || { data: {} }).data.color;
+// Where a label was dragged to in "Edit labels". Ones never moved come after, A to Z.
+const orderOf = label => (labelRecord(label) || { data: {} }).data.order ?? Infinity;
 
 function paint(el, color) {
   if (!color) return el;
@@ -199,7 +202,7 @@ const cell = (column, r) => {
 };
 const paidColumn = ['Paid', r => money(paid(r.id)), 'num'];
 const labelled = () => S.records.filter(r => (r.type in SECTIONS || r.type === 'label') && labelsIn(r).length);
-const labelsOf = () => [...new Set(labelled().flatMap(labelsIn))].sort((a, b) => a.localeCompare(b));
+const labelsOf = () => [...new Set(labelled().flatMap(labelsIn))].sort((a, b) => (orderOf(a) - orderOf(b)) || a.localeCompare(b));
 const labelSpec = () => ({ name: 'label', label: 'Labels', head: 'Labels', kind: 'labels', options: labelsOf() });
 
 const SECTIONS = {
@@ -424,9 +427,17 @@ function swatches(current, pick) {
   return box;
 }
 
+const putLabel = (rec, data) => window.api.put({ id: rec && rec.id, type: 'label', eventId: 'shared', data });
 async function setColor(label, color) {
-  const old = S.records.find(r => r.type === 'label' && r.data.label === label);
-  await window.api.put({ id: old && old.id, type: 'label', eventId: 'shared', data: color === PLAIN ? { label } : { label, color } });
+  const old = labelRecord(label);
+  const { color: _, ...rest } = old ? old.data : { label };
+  await putLabel(old, color === PLAIN ? rest : { ...rest, color });
+}
+async function setOrder(labels) {
+  for (const [order, label] of labels.entries()) {
+    const old = labelRecord(label);
+    if (!old || old.data.order !== order) await putLabel(old, { ...(old ? old.data : { label }), order });
+  }
 }
 // Renames the label on every entry on every tab; an empty new name removes it. The entries stay.
 async function renameLabel(from, to) {
@@ -460,6 +471,11 @@ function editLabels() {
   };
   name.addEventListener('keydown', enter(add));
 
+  let dragged = null;
+  const saveOrder = row => {
+    const names = [...row.parentElement.children].filter(x => x.labelName).map(x => x.labelName());
+    save(() => setOrder(names));
+  };
   const rows = labelsOf().map((label, i) => {
     let current = label;
     const box = h('input', { name: 'l' + i, 'aria-label': `Name of label ${label}`, onkeydown: enter(el => el.blur()) });
@@ -479,14 +495,38 @@ function editLabels() {
       if (remove.textContent === 'Delete') { remove.textContent = 'Sure?'; return; }
       save(() => renameLabel(current, '')).then(redraw);
     } }, 'Delete');
-    return h('div', { class: 'label-row' }, box,
+    // Held by the handle, a row can be dragged to another place. The arrow keys do the same.
+    const handle = h('button', { type: 'button', class: 'handle', 'aria-label': `Move label ${label}`, title: 'Hold and drag to move' }, '\u283F');
+    const row = h('div', { class: 'label-row' }, handle, box,
       swatches(colorOf(label) || PLAIN, color => save(() => setColor(current, color))), remove);
+    row.labelName = () => current;
+    handle.addEventListener('pointerdown', () => { row.draggable = true; });
+    handle.addEventListener('pointerup', () => { row.draggable = false; });
+    handle.addEventListener('keydown', e => {
+      const next = e.key === 'ArrowUp' ? row.previousElementSibling : e.key === 'ArrowDown' ? row.nextElementSibling : null;
+      if (!next || !next.labelName) return;
+      e.preventDefault();
+      if (e.key === 'ArrowUp') next.before(row); else next.after(row);
+      handle.focus();
+      saveOrder(row);
+    });
+    row.addEventListener('dragstart', e => { dragged = row; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', current); });
+    row.addEventListener('dragover', e => {
+      if (!dragged) return;
+      e.preventDefault();
+      if (dragged === row) return;
+      const { top, height } = row.getBoundingClientRect();
+      if (e.clientY < top + height / 2) row.before(dragged); else row.after(dragged);
+    });
+    row.addEventListener('drop', e => e.preventDefault());
+    row.addEventListener('dragend', () => { row.draggable = false; dragged = null; saveOrder(row); });
+    return row;
   });
 
   openModal('Edit labels', [
     h('div', { class: 'new-label' }, name, swatches(PLAIN, color => { chosen = color; }),
       h('button', { type: 'button', class: 'primary', onclick: add }, 'Add label')),
-    rows.length ? h('p', { class: 'hint' }, 'Labels are shared by all tabs. Type over a name to rename it, or click a colour. Changes save by themselves. Deleting a label keeps the entries.')
+    rows.length ? h('p', { class: 'hint' }, 'Labels are shared by all tabs. Type over a name to rename it, click a colour, or hold \u283F and drag to change the order. Changes save by themselves. Deleting a label keeps the entries.')
       : h('p', { class: 'empty' }, 'No labels yet.'),
     ...rows
   ], '', null);
@@ -1117,6 +1157,27 @@ function eventView(event) {
       chart('By label', labelRows(s), true))];
 }
 
+// A new version downloads by itself; this says how far it has got.
+function renderUpdate() {
+  const bar = $('#update');
+  const u = S.update;
+  bar.hidden = !u;
+  if (!u) return;
+  if (u.state === 'downloading') {
+    bar.replaceChildren(h('span', {}, `Downloading update ${u.version}: ${u.percent}%`), h('progress', { max: 100, value: u.percent }),
+      h('span', {}, 'You can keep working.'));
+  } else if (u.state === 'ready') {
+    bar.replaceChildren(h('span', {}, `Update ${u.version} is ready. It installs when you close the app.`),
+      h('button', { class: 'primary small', onclick: restartToUpdate }, 'Restart now (about a minute)'));
+  } else {
+    bar.replaceChildren(h('span', {}, 'The update could not download. It will try again the next time the app is opened.'));
+  }
+}
+function restartToUpdate() {
+  if (!Object.keys(ui.drafts).length) return window.api.restartToUpdate();
+  openModal('Restart now?', h('p', {}, 'Some changes are not saved yet and will be lost. Cancel, and press Save on them first.'), 'Restart', () => window.api.restartToUpdate());
+}
+
 function renderStatus() {
   const { state } = S.status;
   $('#status').textContent = { off: 'Saved on this laptop (sync not set up)', syncing: 'Syncing…', synced: 'Synced', offline: 'Offline, saved on this laptop', error: 'Sync problem, see Settings' }[state];
@@ -1131,12 +1192,14 @@ function render() {
   $('#view').replaceChildren(...(event ? eventView(event) : overview()).filter(Boolean));
   if (focused && $('#search')) $('#search').focus();
   renderStatus();
+  renderUpdate();
   $('#version').textContent = 'v' + S.version;
 }
 
 $('#settings').addEventListener('click', openSettings);
 window.api.onChanged(refresh);
 window.api.onStatus(status => { S.status = status; renderStatus(); });
+window.api.onUpdate(update => { S.update = update; renderUpdate(); });
 refresh().then(() => {
   if (!S.account) showWelcome();
   if (S.loadError) toast(S.loadError);

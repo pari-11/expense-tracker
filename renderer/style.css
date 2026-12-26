@@ -101,6 +101,9 @@ td.edit .more { display:inline-block; margin-left:4px; padding:1px 9px; border-r
 .label-row { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; margin-bottom:10px; }
 .label-row input { flex:1; min-width:150px; background:#fff; }
 .label-row > button { min-width:62px; }
+.label-row > button.handle { min-width:0; padding:4px 9px; cursor:grab; color:var(--muted); border-color:transparent; background:transparent; }
+#update:not([hidden]) { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:8px 24px; background:#fdf0d5; border-bottom:1px solid var(--line); font-size:14px; }
+#update progress { width:220px; height:12px; accent-color:var(--accent); }
 .swatches { display:inline-flex; gap:5px; }
 .swatch { width:22px; height:22px; padding:0; border-radius:50%; border:1px solid rgba(0,0,0,.18); cursor:pointer; }
 .swatch.on { outline:2px solid var(--ink); outline-offset:2px; }

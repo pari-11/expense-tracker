@@ -88,12 +88,15 @@ app.whenReady().then(() => {
   const settings = settingsFile();
   sync = new Sync(store, settings, status => send('status', status));
 
+  let update = null; // how far a newer version has got, shown across the top
+  const setUpdate = next => { update = next; send('update', update); };
   const state = () => {
     const s = settings.get();
-    return { records: store.live(), status: sync.status, account: s.refreshToken ? s.email : null, syncSetUp: !!(s.apiKey && s.clientId), loadError: store.loadError || null, dataDir: store.dir, version: app.getVersion() };
+    return { records: store.live(), status: sync.status, account: s.refreshToken ? s.email : null, syncSetUp: !!(s.apiKey && s.clientId), loadError: store.loadError || null, dataDir: store.dir, version: app.getVersion(), update };
   };
 
   ipcMain.handle('state', state);
+  ipcMain.handle('restartToUpdate', () => autoUpdater.quitAndInstall(true, true)); // no installer windows, then reopen
   ipcMain.handle('put', (_e, rec) => { const id = store.put(rec); syncSoon(); return id; });
   ipcMain.handle('remove', (_e, id) => { store.remove(id); syncSoon(); });
   ipcMain.handle('signIn', async (_e, boxes) => {
@@ -197,7 +200,11 @@ app.whenReady().then(() => {
   win.webContents.once('did-finish-load', syncNow);
   setInterval(syncNow, 60000);
   // Installed copies fetch a newer release in the background and install it when the app is closed.
-  if (app.isPackaged) autoUpdater.checkForUpdatesAndNotify().catch(() => {});
+  autoUpdater.on('update-available', info => setUpdate({ state: 'downloading', version: info.version, percent: 0 }));
+  autoUpdater.on('download-progress', p => update && setUpdate({ ...update, percent: Math.round(p.percent) }));
+  autoUpdater.on('update-downloaded', info => setUpdate({ state: 'ready', version: info.version }));
+  autoUpdater.on('error', () => update && update.state === 'downloading' && setUpdate({ state: 'failed' }));
+  if (app.isPackaged) autoUpdater.checkForUpdates().catch(() => {});
 });
 
 app.on('second-instance', () => { if (win) { win.restore(); win.focus(); } });

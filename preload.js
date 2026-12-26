@@ -6,5 +6,7 @@ contextBridge.exposeInMainWorld('api', {
   signIn: call('signIn'), signOut: call('signOut'), syncNow: call('syncNow'),
   export: call('export'), chooseImport: call('chooseImport'), template: call('template'), backup: call('backup'), restore: call('restore'), versions: call('versions'), snapshot: call('snapshot'), rollback: call('rollback'), changeFolder: call('changeFolder'),
   onChanged: fn => ipcRenderer.on('changed', () => fn()),
-  onStatus: fn => ipcRenderer.on('status', (_e, s) => fn(s))
+  onStatus: fn => ipcRenderer.on('status', (_e, s) => fn(s)),
+  restartToUpdate: call('restartToUpdate'),
+  onUpdate: fn => ipcRenderer.on('update', (_e, u) => fn(u))
 });
