@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, safeStorage, Menu, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, safeStorage, Menu, shell, nativeTheme } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const Store = require('./src/store');
@@ -185,6 +185,7 @@ app.whenReady().then(() => {
   });
 
   Menu.setApplicationMenu(null);
+  nativeTheme.themeSource = 'light'; // keeps the Windows title bar light
   win = new BrowserWindow({
     width: 1200, height: 800, minWidth: 800, minHeight: 560, title: 'TrackWise', backgroundColor: '#f8f2e4',
     icon: path.join(__dirname, 'renderer', 'icon.png'),
