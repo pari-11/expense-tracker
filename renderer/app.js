@@ -1,6 +1,6 @@
 const $ = sel => document.querySelector(sel);
 let S = { records: [], status: { state: 'off' }, account: null };
-const ui = { tab: 'overview', section: 'dashboard', from: '', to: '', search: '', drafts: {}, sort: localStorage.getItem('sort') || '', view: localStorage.getItem('view') || '' };
+const ui = { tab: 'overview', section: 'dashboard', from: '', to: '', search: '', drafts: {}, draftAt: {}, sort: localStorage.getItem('sort') || '', view: localStorage.getItem('view') || '' };
 
 // Builds DOM nodes; text is never treated as HTML.
 function h(tag, props = {}, ...kids) {
@@ -29,8 +29,20 @@ const isKit = r => labelsIn(r).some(l => l.toLowerCase() === 'kits');
 // The entries one list shows. An entry stays where it was made; Kits only shows it as well.
 const entriesOf = (eventId, type) => [...S.records.filter(r => r.type === type &&
   (r.eventId === eventId || (eventId === KITS.id && (type === 'buyer' || isKit(r))))), ...(type === 'buyer' ? unnamedSales(eventId) : [])];
+// The order things were dragged into is kept in a list of its own, so that moving one thing does not
+// mark the others as edited. Where there is no list yet, the number an older version put on each is used.
+const listId = (eventId, section) => builtinId(eventId, section, '_rows');
+const placedIn = (eventId, section) => {
+  const list = S.records.find(r => r.id === listId(eventId, section));
+  return list ? new Map(list.data.ids.map((id, i) => [id, i])) : null;
+};
+const putList = (eventId, section, ids) => window.api.put({ id: listId(eventId, section), type: 'field', eventId, data: { section, builtin: '_rows', ids } });
 // A stall's place is where its tab was dragged to; new ones go last.
-const stalls = () => S.records.filter(r => r.type === 'event').sort((a, b) => (a.data.order ?? a.data.created ?? 0) - (b.data.order ?? b.data.created ?? 0));
+const stalls = () => {
+  const placed = placedIn('shared', 'stalls');
+  const rank = e => placed ? placed.get(e.id) ?? placed.size : e.data.order ?? e.data.created ?? 0;
+  return S.records.filter(r => r.type === 'event').sort((a, b) => rank(a) - rank(b) || (a.data.created || 0) - (b.data.created || 0));
+};
 const events = () => [CLASSES, KITS, ...stalls()];
 const sectionsFor = eventId => eventId === KITS.id ? ['income', 'buyer', 'expense']
   : ['expense', 'topay', 'income', eventId === CLASSES.id ? 'student' : 'buyer'];
@@ -90,25 +102,35 @@ $('#modal').addEventListener('mousedown', e => { pressedOutside = isOutside(e); 
 $('#modal').addEventListener('click', e => {
   if (pressedOutside && isOutside(e) && boxValues($('#modal').querySelector('form')) === untouched) $('#modal').close();
 });
-function openModal(title, body, submitText, onSubmit) {
+// "keep" marks a popup whose typing is saved, not lost, when the app is closed.
+function openModal(title, body, submitText, onSubmit, keep = false) {
   const modal = $('#modal');
   const error = h('div', { class: 'error' });
-  const form = h('form', {
-    onsubmit: async e => {
-      e.preventDefault();
-      try {
-        await onSubmit(form);
-        if (form.isConnected) modal.close();
-        await refresh();
-      } catch (err) {
-        error.textContent = err.message.replace(/^Error invoking remote method '\w+': (Error: )?/, '');
-      }
+  let busy = false;
+  const submit = async () => {
+    if (busy) return false;
+    busy = true;
+    const button = form.querySelector('.actions .primary');
+    button.disabled = true;
+    try {
+      await onSubmit(form);
+      if (form.isConnected) modal.close();
+      await refresh();
+      return true;
+    } catch (err) {
+      error.textContent = err.message.replace(/^Error invoking remote method '\w+': (Error: )?/, '');
+      return false;
+    } finally {
+      busy = false;
+      button.disabled = false;
     }
-  }, h('button', { type: 'button', class: 'close', 'aria-label': 'Close', title: 'Close', onclick: () => modal.close() }, '×'),
+  };
+  const form = h('form', { onsubmit: e => { e.preventDefault(); submit(); } }, h('button', { type: 'button', class: 'close', 'aria-label': 'Close', title: 'Close', onclick: () => modal.close() }, '×'),
     h('h2', {}, title), body, error,
     h('div', { class: 'actions' },
       h('button', { type: 'button', onclick: () => modal.close() }, onSubmit ? 'Cancel' : 'Close'),
       onSubmit && h('button', { class: 'primary' }, submitText)));
+  form.save = keep ? submit : null;
   modal.replaceChildren(form);
   if (!modal.open) modal.showModal();
   untouched = boxValues(form);
@@ -129,7 +151,10 @@ const labelRecord = label => S.records.filter(r => r.type === 'label' && r.data.
   .sort((a, b) => b.updatedAt - a.updatedAt)[0];
 const colorOf = label => (labelRecord(label) || { data: {} }).data.color;
 // Where a label was dragged to in "Edit labels". Ones never moved come after, A to Z.
-const orderOf = label => (labelRecord(label) || { data: {} }).data.order ?? Infinity;
+const orderOf = label => {
+  const placed = placedIn('shared', 'labels');
+  return (placed ? placed.get(label) : (labelRecord(label) || { data: {} }).data.order) ?? Infinity;
+};
 
 function paint(el, color) {
   if (!color) return el;
@@ -241,7 +266,7 @@ const isPerson = type => type === 'buyer' || type === 'student';
 const saleOf = id => id.startsWith('sale-') && S.records.find(r => r.id === id.slice(5));
 const paymentsOf = id => saleOf(id) ? [saleOf(id)] : S.records.filter(r => r.type === 'income' && r.data.personId === id);
 const unnamedSales = eventId => S.records.filter(r => r.type === 'income' && (eventId === KITS.id || r.eventId === eventId) && isKit(r) &&
-  !S.records.some(p => p.id === r.data.personId)).map(sale => ({
+  !r.data.noBuyer && !S.records.some(p => p.id === r.data.personId)).map(sale => ({
   id: 'sale-' + sale.id, type: 'buyer', eventId: sale.eventId, sale, updatedAt: sale.updatedAt,
   data: { child: sale.data.payer || '', parent: '', phone: '', age: '', notes: '', labels: labelsIn(sale), custom: {}, group: sale.data.group,
     added: sale.data.added || sale.updatedAt, order: sale.data.buyerOrder, kitsOrder: sale.data.buyerKitsOrder }
@@ -263,7 +288,8 @@ async function linkPayer(eventId, next) {
   const current = S.records.find(r => r.id === next.personId);
   if (current && name === personName(current)) return;
   let person = name && findPerson(eventId, name, next.labels);
-  const type = next.labels.includes('Kits') ? 'buyer' : next.labels.includes('Class fee') ? 'student' : null;
+  // "noBuyer" is a payment whose person was deleted: the name stays, without making them again.
+  const type = next.noBuyer ? null : next.labels.includes('Kits') ? 'buyer' : next.labels.includes('Class fee') ? 'student' : null;
   if (name && !person && type) {
     const data = { child: name, parent: '', phone: '', age: '', notes: '', labels: [], custom: {}, group: next.group, added: Date.now() };
     person = { id: await window.api.put({ type, eventId, data }), type, data };
@@ -445,6 +471,7 @@ async function saveEntry(type, eventId, rec, get) {
     }
     if (next.amount === '') throw new Error('Enter the amount, or a rate.');
   }
+  if (next.noBuyer && next.payer !== data.payer) delete next.noBuyer; // another name was typed
   next.added = rec ? added(rec) : Date.now();
   next.group = get('group');
   next.labels = JSON.parse(get('label') || '[]');
@@ -463,6 +490,9 @@ async function saveEntry(type, eventId, rec, get) {
   if (sale) {
     const { payer, ...kept } = sale.data;
     await window.api.put({ id: sale.id, type: 'income', eventId, data: { ...kept, personId: id, fromPerson: true } });
+    for (const list of S.records.filter(r => r.data.builtin === '_rows' && r.data.ids.includes(rec.id))) {
+      await window.api.put({ ...list, data: { ...list.data, ids: list.data.ids.map(x => x === rec.id ? id : x) } });
+    }
     S = await window.api.state();
   }
   // Emptying the amount on such a row leaves the sale as it is; it is deleted under Income or Sales.
@@ -490,7 +520,7 @@ function editEntry(type, eventId, preset) {
   const flags = type === 'expense' ? ['amountAuto', 'qtyAuto', ...['quantity', 'rate'].filter(name => override(eventId, type, name).hidden)]
     .map(name => h('input', { type: 'hidden', name })) : [];
   openModal(`Add ${words(eventId, type).one}`, [...body, ...flags], 'Save', form =>
-    saveEntry(type, eventId, null, name => (form.elements.namedItem(name) || { value: '' }).value.trim()));
+    saveEntry(type, eventId, null, name => (form.elements.namedItem(name) || { value: '' }).value.trim()), true);
   const box = name => $('#modal').querySelector(`[name="${name}"]`);
   if (type === 'expense') autoAmount({ quantity: box('quantity'), rate: box('rate'), amount: box('amount'), amountAuto: box('amountAuto'), qtyAuto: box('qtyAuto') });
 }
@@ -601,18 +631,21 @@ function editFields(eventId, type, focus) {
   const name = h('input', { name: 'label', 'data-key': 'new name', placeholder: 'For example, Vendor', onkeydown: enter(() => addField()) });
   const kind = h('select', { name: 'kind', 'data-key': 'new kind' }, KINDS.map(([v, t]) => h('option', { value: v }, t)));
   const everywhere = h('input', { type: 'checkbox', class: 'switch', role: 'switch', name: 'everywhere', 'data-key': 'new everywhere' });
+  let adding = false;
   const addField = () => {
+    if (adding) return;
     const label = name.value.trim();
     if (!label) return name.focus();
     if (/^groups?$/i.test(label) || label.toLowerCase() === groupSpec().label.toLowerCase()) return toast(`${groupSpec().label} is already built in. Find it in the table.`);
     if (own.some(f => f.data.label.toLowerCase() === label.toLowerCase())) return toast(`"${label}" is already there.`);
     let made = '';
+    adding = true;
     save(async () => {
       const id = await window.api.put({ type: 'field', eventId: everywhere.checked ? 'shared' : eventId,
         data: { section: everywhere.checked ? 'all' : type, label, kind: kind.value, options: [], viewBy: false, created: Date.now() } });
       // A new dropdown opens at once, ready for its choices.
       if (kind.value === 'dropdown') { opened.add('c_' + id); made = 'new choice c_' + id; } else made = 'new name';
-    }, () => made);
+    }, () => made).finally(() => { adding = false; });
   };
 
   const chooser = h('div', { class: 'bar lists', role: 'group', 'aria-label': 'Which list' }, sectionsFor(eventId).map(t => {
@@ -675,12 +708,7 @@ async function setColor(label, color) {
   const { color: _, ...rest } = old ? old.data : { label };
   await putLabel(old, color === PLAIN ? rest : { ...rest, color });
 }
-async function setOrder(labels) {
-  for (const [order, label] of labels.entries()) {
-    const old = labelRecord(label);
-    if (!old || old.data.order !== order) await putLabel(old, { ...(old ? old.data : { label }), order });
-  }
-}
+const setOrder = labels => putList('shared', 'labels', labels);
 // Renames the label on every entry on every tab; an empty new name removes it. The entries stay.
 async function renameLabel(from, to) {
   const taken = to && labelsOf().includes(to); // joining an existing label, which keeps its own colour
@@ -693,6 +721,8 @@ async function renameLabel(from, to) {
     else if (to && !taken) await put({ ...r.data, label: to });
     else await window.api.remove(r.id);
   }
+  const placed = placedIn('shared', 'labels');
+  if (placed && placed.has(from)) await setOrder([...new Set([...placed.keys()].map(x => x === from ? to : x).filter(Boolean))]);
 }
 
 // Every change here is saved as soon as it is made.
@@ -759,13 +789,13 @@ function editEvent(rec) {
     const id = await window.api.put({ id: rec && rec.id, type: 'event', data });
     const from = form.elements.namedItem('copy') && form.elements.namedItem('copy').value;
     if (from) {
-      for (const f of S.records.filter(r => r.type === 'field' && r.eventId === from)) {
+      for (const f of S.records.filter(r => r.type === 'field' && r.eventId === from && r.data.builtin !== '_rows')) {
         await window.api.put({ id: f.data.builtin ? builtinId(id, f.data.section, f.data.builtin) : undefined, type: 'field', eventId: id, data: f.data });
       }
     }
     ui.tab = id;
     ui.section = 'dashboard';
-  });
+  }, true);
 }
 
 // ---------- welcome ----------
@@ -800,6 +830,31 @@ function showWelcome() {
     message,
     h('button', { type: 'button', class: 'ghost', onclick: close }, 'Continue without signing in'));
   $('#welcome').replaceChildren(form);
+  $('#welcome').hidden = false;
+  document.body.classList.add('welcoming');
+}
+
+// ---------- damaged data file ----------
+function showDamaged() {
+  const { copy } = S.damaged;
+  const message = h('p', { class: 'hint', role: 'status' });
+  const then = action => async () => {
+    try {
+      await action();
+      await refresh();
+    } catch (e) { message.textContent = e.message; return; }
+    $('#welcome').hidden = true;
+    document.body.classList.remove('welcoming');
+    if (!S.account) showWelcome();
+  };
+  const when = copy && (copy.reason === 'daily' ? niceDate(copy.time) : new Date(copy.time).toLocaleString('en-IN'));
+  $('#welcome').replaceChildren(h('div', { class: 'card damaged' },
+    h('h2', {}, 'Your data file could not be read'),
+    h('p', {}, copy ? `Your saved copies are safe. The latest is from ${when}, with ${copy.entries} entries.`
+      : 'There is no saved copy on this laptop. Continue, then sign in, or use Settings > Restore from backup.'),
+    copy && h('button', { type: 'button', class: 'primary', onclick: then(() => window.api.recover()) }, 'Bring back the latest copy'),
+    h('button', { type: 'button', class: 'ghost', onclick: then(() => window.api.startEmpty()) }, copy ? 'Continue without it' : 'Continue'),
+    message));
   $('#welcome').hidden = false;
   document.body.classList.add('welcoming');
 }
@@ -890,7 +945,7 @@ const hiddenBar = list => list.length > 0 && h('div', { class: 'bar hidden-bar' 
   list.map(([key, text]) => h('button', { type: 'button', class: 'chip small', onclick: () => setHidden(key, false) }, `Show ${text}`)));
 
 // "keyOf", if given, lets each line be hidden.
-function chart(title, rows, paired, tone = '', [inName, outName] = ['Money in', 'Money out'], keyOf) {
+function chart(title, rows, paired, tone = '', [inName, outName] = ['Money in', 'Money out'], keyOf, note) {
   const gone = keyOf ? rows.filter(r => hiddenKeys().includes(keyOf(r[0]))) : [];
   rows = rows.filter(r => !gone.includes(r));
   const max = Math.max(1, ...rows.flatMap(r => r.slice(1)));
@@ -902,7 +957,8 @@ function chart(title, rows, paired, tone = '', [inName, outName] = ['Money in', 
       h('div', { class: 'track' }, paired && bar(inn, 'in', inName), bar(out, tone, tone ? inName : outName)),
       h('span', {}, paired ? [money(inn), h('br'), money(out)] : money(out))))
       : h('p', { class: 'empty' }, gone.length ? 'All lines are hidden.' : 'Nothing added yet.'),
-    hiddenBar(gone.map(r => [keyOf(r[0]), r[0]])));
+    hiddenBar(gone.map(r => [keyOf(r[0]), r[0]])),
+    note && h('p', { class: 'hint' }, note));
 }
 
 function svg(tag, attrs, ...kids) {
@@ -1024,7 +1080,8 @@ function previewImport(eventId, sheets) {
   openModal('Check the columns', plans.map(p => p.box), 'Import', async () => {
     const chosen = plans.filter(p => p.kind.value).map(p => ({ sheet: p.sheet, type: p.kind.value, map: p.map() }));
     if (!chosen.length) throw new Error('Choose what at least one sheet is.');
-    const result = await runImport(eventId, chosen);
+    const button = $('#modal .actions .primary');
+    const result = await runImport(eventId, chosen, (done, total) => { button.textContent = `Adding ${done} of ${total}…`; });
     await refresh();
     // Shown after this popup has closed.
     setTimeout(() => showImportResult(result));
@@ -1066,18 +1123,21 @@ function rowValues(type, headers, map, cells) {
   return v;
 }
 
-async function runImport(eventId, chosen) {
+async function runImport(eventId, chosen, progress) {
   await window.api.snapshot('before-import');
   const before = S.records;
   const added = new Set(); // customers this import created
   const result = { added: 0, repeats: 0, problems: [] };
   const order = ['buyer', 'student', 'expense', 'income']; // customers first, so payments can find them
+  const total = chosen.reduce((n, c) => n + c.sheet.rows.length, 0);
+  let done = 0;
   for (const { sheet, type, map } of [...chosen].sort((a, b) => order.indexOf(a.type) - order.indexOf(b.type))) {
     // A file this app exported names the stall on each row; take this one's rows if it has any.
     const at = sheet.headers.findIndex(x => same(x, 'Event'));
     const tabName = type === 'student' ? CLASSES.data.name : (events().find(e => e.id === eventId) || CLASSES).data.name;
     const mine = at >= 0 && sheet.rows.some(r => same(r.cells[at], tabName));
     for (const { line, cells } of sheet.rows) {
+      progress(++done, total);
       if (mine && !same(cells[at], tabName)) continue;
       try {
         const v = rowValues(type, sheet.headers, map, cells);
@@ -1140,18 +1200,37 @@ function overview() {
   }
   // On its own, the Kits line is only what was sold or bought at no stall.
   const rows = list.map(e => ({ e: e.id === KITS.id ? { ...e, data: { ...e.data, name: 'Kits (not at a stall)' } } : e, s: Calc.stats(S.records, [e.id], ui.from, ui.to) }));
-  return [bar, tiles(s, dated),
+  const undated = dated ? S.records.filter(r => (r.type === 'income' || r.type === 'expense') && ids.includes(r.eventId) && !r.data.date).length : 0;
+  const twice = list => list.some(r => labelsIn(r).length > 1) ? 'An entry with two or more labels is counted under each of them.' : '';
+  return [bar, undated > 0 && h('p', { class: 'hint' }, `${undated} ${undated === 1 ? 'entry' : 'entries'} without a date ${undated === 1 ? 'is' : 'are'} not counted.`), tiles(s, dated),
     stillToPay(ids),
-    h('div', { class: 'cards' }, monthChart(s), chart('Where the money comes from', byLabel(s.income), false, 'in')),
+    h('div', { class: 'cards' }, monthChart(s), chart('Where the money comes from', byLabel(s.income), false, 'in', undefined, undefined, twice(s.income))),
     h('div', { class: 'cards' },
       chart('By event', rows.map(x => [x.e.data.name, x.s.spent, x.s.received]), true),
-      chart('Spending by label', byLabel(s.expenses))),
+      chart('Spending by label', byLabel(s.expenses), false, '', undefined, undefined, twice(s.expenses))),
     h('div', { class: 'card' }, h('h2', {}, 'Events compared'), table(
       [['Event'], ['Type'], ['Money in', 'num'], ['Money out', 'num'], ['Cash profit', 'num']],
       rows.map(x => h('tr', {}, h('td', {}, x.e.data.name), h('td', {}, x.e.data.kind),
         [x.s.received, x.s.spent].map(v => h('td', { class: 'num' }, money(v))),
         h('td', { class: 'num ' + tone(x.s.profit) }, money(x.s.profit)))))),
     ...everyone(ids)];
+}
+
+function deleteEntry(type, r) {
+  const payments = isPerson(type) ? paymentsOf(r.id) : [];
+  if (!payments.length) return confirmBox('Delete this entry?', 'It will be removed from both laptops after they sync.', () => window.api.remove(r.id));
+  const name = personName(r);
+  const too = h('input', { type: 'checkbox', name: 'payments' });
+  openModal(`Delete ${name}?`, [
+    h('p', {}, `${name} has paid ${money(paid(r.id))}. The payment stays in the accounts, with their name on it.`),
+    h('label', { class: 'check' }, too, 'Delete the payment too')
+  ], 'Delete', async () => {
+    for (const p of payments) {
+      if (too.checked) await window.api.remove(p.id);
+      else await window.api.put({ id: p.id, type: 'income', eventId: p.eventId, data: { ...p.data, personId: '', fromPerson: false, payer: name, noBuyer: true } });
+    }
+    await window.api.remove(r.id);
+  });
 }
 
 // A table row you can type in. Unsaved changes are kept, so a redraw or a sync does not lose them.
@@ -1168,18 +1247,21 @@ function editableRow(type, eventId, r, specs, extras) {
   const saveButton = h('button', { class: 'small primary', onclick: () => commit() }, 'Save');
   const mark = () => {
     const changed = Object.keys(controls).filter(n => controls[n].value !== initial[n]);
-    if (changed.length) ui.drafts[r.id] = Object.fromEntries(changed.map(n => [n, controls[n].value]));
-    else delete ui.drafts[r.id];
+    if (changed.length) {
+      ui.drafts[r.id] = Object.fromEntries(changed.map(n => [n, controls[n].value]));
+      ui.draftAt[r.id] = { tab: ui.tab, type };
+    } else delete ui.drafts[r.id];
     saveButton.style.visibility = changed.length ? 'visible' : 'hidden';
   };
-  const commit = async () => {
+  let saving = null;
+  const commit = () => saving || (saving = (async () => {
     try {
-      await saveEntry(type, eventId, r, get);
+      await saveEntry(type, eventId, S.records.find(x => x.id === r.id) || r, get); // as it is now, after any sync
       delete ui.drafts[r.id];
       await refresh();
       return true;
-    } catch (e) { fail(e); return false; }
-  };
+    } catch (e) { fail(e); return false; } finally { saving = null; }
+  })());
   const boxFor = sp => {
     // Plain text goes in a box that grows downwards, so all of it can be read.
     const wraps = !sp.kind || sp.kind === 'text' || sp.kind === 'area' || sp.kind === 'tel';
@@ -1221,11 +1303,11 @@ function editableRow(type, eventId, r, specs, extras) {
   const moreButton = hidden.length && h('button', {
     class: 'small ghost',
     onclick: () => openModal('More details', hidden.map(sp => input(sp, start(sp.name) ?? '')), 'Save',
-      form => saveEntry(type, eventId, r, name => form.elements.namedItem(name) ? form.elements.namedItem(name).value.trim() : stored(name)))
+      form => saveEntry(type, eventId, r, name => form.elements.namedItem(name) ? form.elements.namedItem(name).value.trim() : stored(name)), true)
   }, 'More');
-  const row = h('tr', {}, cells, extras.map(c => cell(c, r)),
+  const row = h('tr', { 'data-id': r.id }, cells, extras.map(c => cell(c, r)),
     h('td', { class: 'num' }, saveButton, ' ', moreButton || null, ' ',
-      !r.sale && h('button', { class: 'small ghost danger', onclick: () => confirmBox('Delete this entry?', 'It will be removed from both laptops after they sync.', () => window.api.remove(r.id)) }, 'Delete')));
+      !r.sale && h('button', { class: 'small ghost danger', onclick: () => deleteEntry(type, r) }, 'Delete')));
   mark();
   return { row, main, commit, text: [...words, ...extras.map(c => c[1](r))].join('\n').toLowerCase() };
 }
@@ -1292,12 +1374,14 @@ const orderKey = eventId => eventId === KITS.id ? 'kitsOrder' : 'order';
 
 function sortsFor(type, eventId) {
   const key = orderKey(eventId);
+  const placed = placedIn(eventId, type);
+  const place = r => placed ? placed.get(r.id) ?? -1 : r.data[key] ?? -1;
   const amount = r => isPerson(type) ? paid(r.id) : Calc.num(r.data.amount);
   const name = r => isPerson(type) ? personName(r) : type === 'expense' ? r.data.item : type === 'topay' ? r.data.payee : r.data.source;
   return [
     ...(isPerson(type) ? [] : type === 'topay' ? [['due-soon', 'Pay by: soonest first', byDate(1)], ['due-late', 'Pay by: latest first', byDate(-1)]]
       : [['date-new', 'Date: newest first', byDate(-1)], ['date-old', 'Date: oldest first', byDate(1)]]),
-    ['mine', 'My order (dragged)', (a, b) => (a.data[key] ?? -1) - (b.data[key] ?? -1)],
+    ['mine', 'My order (dragged)', (a, b) => place(a) - place(b)],
     ['added-new', 'Latest added first', (a, b) => added(b) - added(a)],
     ['added-old', 'Oldest added first', (a, b) => added(a) - added(b)],
     ['amount-high', 'Amount: high to low', (a, b) => amount(b) - amount(a)],
@@ -1339,15 +1423,7 @@ function listView(type, event) {
     const queue = [...ids];
     const order = all.map(r => ids.includes(r.id) ? queue.shift() : r.id);
     if (order.join() === all.map(r => r.id).join()) return;
-    const key = orderKey(event.id);
-    for (const [place, id] of order.entries()) {
-      const r = all.find(x => x.id === id);
-      if (r.data[key] === place) continue;
-      // A row that stands for a sale keeps its place on the sale.
-      const real = r.sale || r;
-      await window.api.put({ id: real.id, type: real.type, eventId: real.eventId,
-        data: { ...real.data, added: added(real), [r.sale ? (key === 'order' ? 'buyerOrder' : 'buyerKitsOrder') : key]: place } });
-    }
+    await putList(event.id, type, order);
     ui.sort = 'mine';
     localStorage.setItem('sort', 'mine');
     await refresh();
@@ -1505,14 +1581,62 @@ function renderUpdate() {
     bar.replaceChildren(h('span', {}, 'The update could not download. It will try again the next time the app is opened.'));
   }
 }
-function restartToUpdate() {
-  if (!Object.keys(ui.drafts).length) return window.api.restartToUpdate();
-  openModal('Restart now?', h('p', {}, 'Some changes are not saved yet and will be lost. Cancel, and press Save on them first.'), 'Restart', () => window.api.restartToUpdate());
+const restartToUpdate = () => window.api.restartToUpdate(); // unsaved changes are asked about first
+
+// ---------- unsaved changes, asked about when the app is closed ----------
+const unsavedPopup = () => {
+  const form = $('#modal').open && $('#modal form');
+  return form && form.save && boxValues(form) !== untouched ? form : null;
+};
+// Rows typed in and not saved, on any tab. Ones deleted meanwhile are not counted.
+const unsavedRows = () => Object.keys(ui.drafts).map(id => {
+  const at = ui.draftAt[id];
+  const r = at && entriesOf(at.tab, at.type).find(x => x.id === id);
+  return r ? { r, ...at } : null;
+}).filter(Boolean);
+function unsavedCount() {
+  return unsavedRows().length + (unsavedPopup() ? 1 : 0);
+}
+// Saves them all. False if one cannot be saved; it is then left on screen.
+async function saveAll() {
+  const popup = unsavedPopup();
+  if (popup && !await popup.save()) return false;
+  for (const { r, tab, type } of unsavedRows()) {
+    const specs = shape(tab, type, fieldList(tab, type));
+    if (await editableRow(type, r.eventId, r, specs, []).commit()) continue;
+    if ($('#modal').open) $('#modal').close();
+    Object.assign(ui, { tab, section: type, search: '' });
+    render();
+    return false;
+  }
+  return true;
 }
 
 function renderStatus() {
   const { state } = S.status;
   $('#status').textContent = { off: 'Saved on this laptop (sync not set up)', syncing: 'Syncing…', synced: 'Synced', offline: 'Offline, saved on this laptop', error: 'Sync problem, see Settings' }[state];
+}
+
+// The box being typed in, so that a redraw (entries arriving by sync, say) can go back to it.
+function typingAt() {
+  const el = document.activeElement;
+  if (!el || !$('#view').contains(el)) return null;
+  const row = el.closest('tr[data-id]');
+  if (!row && el.id !== 'search') return null;
+  const nth = row ? [...$('#view').querySelectorAll(`tr[data-id="${row.dataset.id}"]`)].indexOf(row) : 0;
+  return { id: row && row.dataset.id, nth, label: el.getAttribute('aria-label'), start: el.selectionStart, end: el.selectionEnd };
+}
+function typeAgain(at) {
+  if (!at) return;
+  let el = $('#search');
+  if (at.id) {
+    const rows = $('#view').querySelectorAll(`tr[data-id="${at.id}"]`);
+    const row = rows[at.nth] || rows[0];
+    el = row && [...row.querySelectorAll('[aria-label]')].find(x => x.getAttribute('aria-label') === at.label);
+  }
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  if (typeof at.start === 'number') el.setSelectionRange(at.start, at.end);
 }
 
 function render() {
@@ -1522,10 +1646,7 @@ function render() {
   // The stalls' tabs can be dragged into another order.
   const placeStalls = async ids => {
     if (ids.join() === stalls().map(e => e.id).join()) return;
-    for (const [order, id] of ids.entries()) {
-      const e = S.records.find(r => r.id === id);
-      await window.api.put({ id, type: 'event', data: { ...e.data, order } });
-    }
+    await putList('shared', 'stalls', ids);
     await refresh();
   };
   const stallTab = e => {
@@ -1537,19 +1658,21 @@ function render() {
   };
   $('#tabs').replaceChildren(tab('overview', 'Overview'), tab(CLASSES.id, CLASSES.data.name), tab(KITS.id, KITS.data.name), ...stalls().map(stallTab),
     h('button', { onclick: () => editEvent() }, '+ New'));
-  const focused = document.activeElement && document.activeElement.id === 'search';
+  const at = typingAt();
   $('#view').replaceChildren(...(event ? eventView(event) : overview()).filter(Boolean));
-  if (focused && $('#search')) $('#search').focus();
+  typeAgain(at);
   renderStatus();
   renderUpdate();
   $('#version').textContent = 'v' + S.version;
 }
 
 $('#settings').addEventListener('click', openSettings);
-window.api.onChanged(refresh);
+// A redraw in the middle of a drag would lose what is being dragged, so it waits.
+const arrived = () => dragged ? setTimeout(arrived, 500) : refresh();
+window.api.onChanged(arrived);
 window.api.onStatus(status => { S.status = status; renderStatus(); });
 window.api.onUpdate(update => { S.update = update; renderUpdate(); });
 refresh().then(() => {
-  if (!S.account) showWelcome();
-  if (S.loadError) toast(S.loadError);
+  if (S.damaged) showDamaged();
+  else if (!S.account) showWelcome();
 });

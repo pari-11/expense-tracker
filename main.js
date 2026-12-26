@@ -14,6 +14,27 @@ app.setPath('userData', process.env.TRACKER_DATA_DIR || path.join(app.getPath('a
 if (!app.requestSingleInstanceLock()) app.quit();
 
 let win, store, sync, timer;
+let leaving = false, asking = false;
+
+// Asks about typed but unsaved changes, as Word does. True when the window may close.
+async function okToLeave() {
+  if (asking) return false;
+  asking = true;
+  const page = code => win.webContents.executeJavaScript(code);
+  try {
+    if (!await page('unsavedCount()')) return true;
+    const answer = dialog.showMessageBoxSync(win, {
+      type: 'question', buttons: ['Save', "Don't save", 'Cancel'], defaultId: 0, cancelId: 2, noLink: true,
+      message: 'You have unsaved changes', detail: 'Do you want to save them before closing?'
+    });
+    if (answer === 2) return false;
+    return answer === 1 || await page('saveAll()');
+  } catch {
+    return true; // a page that cannot answer must not keep the app open
+  } finally {
+    asking = false;
+  }
+}
 
 function settingsFile() {
   const file = path.join(app.getPath('userData'), 'sync-settings.json');
@@ -54,6 +75,7 @@ async function writePdf(html, filePath) {
 const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
 const syncSoon = () => { clearTimeout(timer); timer = setTimeout(syncNow, 2000); };
 async function syncNow() {
+  if (store.loadError) return; // nothing is written until it is decided what to do with the damaged file
   const received = await sync.run();
   const moved = store.moveClasses(); // from a laptop still on the old version
   if (received || moved) send('changed');
@@ -92,11 +114,18 @@ app.whenReady().then(() => {
   const setUpdate = next => { update = next; send('update', update); };
   const state = () => {
     const s = settings.get();
-    return { records: store.live(), status: sync.status, account: s.refreshToken ? s.email : null, syncSetUp: !!(s.apiKey && s.clientId), loadError: store.loadError || null, dataDir: store.dir, version: app.getVersion(), update };
+    const damaged = store.loadError ? { copy: store.latestCopy() } : null;
+    return { records: store.live(), status: sync.status, account: s.refreshToken ? s.email : null, syncSetUp: !!(s.apiKey && s.clientId), damaged, dataDir: store.dir, version: app.getVersion(), update };
   };
 
   ipcMain.handle('state', state);
-  ipcMain.handle('restartToUpdate', () => autoUpdater.quitAndInstall(true, true)); // no installer windows, then reopen
+  ipcMain.handle('restartToUpdate', async () => {
+    if (!await okToLeave()) return;
+    leaving = true;
+    autoUpdater.quitAndInstall(true, true); // no installer windows, then reopen
+  });
+  ipcMain.handle('recover', () => { store.recover(); syncSoon(); });
+  ipcMain.handle('startEmpty', () => { store.loadError = undefined; });
   ipcMain.handle('put', (_e, rec) => { const id = store.put(rec); syncSoon(); return id; });
   ipcMain.handle('remove', (_e, id) => { store.remove(id); syncSoon(); });
   ipcMain.handle('signIn', async (_e, boxes) => {
@@ -196,6 +225,11 @@ app.whenReady().then(() => {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
+  win.on('close', async e => {
+    if (leaving) return;
+    e.preventDefault();
+    if (await okToLeave()) { leaving = true; win.close(); }
+  });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.once('did-finish-load', syncNow);
   setInterval(syncNow, 60000);

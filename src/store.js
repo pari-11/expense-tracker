@@ -23,6 +23,22 @@ class Store {
     this.saved = this.lastChange(); // what the latest version already holds
   }
 
+  // The newest saved copy that has entries, offered when the data file cannot be read.
+  latestCopy() {
+    return this.versions().find(v => v.entries > 0) || null;
+  }
+
+  // Fill in from that copy. Times are kept, so anything newer on another laptop still wins.
+  recover() {
+    const copy = this.latestCopy();
+    if (!copy) throw new Error('There is no saved copy to bring back.');
+    this.merge(Object.values(this.read(copy.name)));
+    for (const r of Object.values(this.data.records)) r.dirty = true;
+    this.data.cursor = null;
+    this.loadError = undefined;
+    this.save();
+  }
+
   // Switch to another folder. Entries already there are combined with these; newest edit wins.
   // The files in the old folder are left as they are.
   moveTo(dir) {

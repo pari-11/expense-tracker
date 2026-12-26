@@ -115,10 +115,15 @@ class Sync {
       this.again = true;
       return this.running;
     }
-    this.running = this.cycle().finally(() => {
-      this.running = null;
-      if (this.again) { this.again = false; this.run(); }
-    });
+    // Resolves with everything received, including by the runs asked for meanwhile.
+    this.running = (async () => {
+      let received = 0;
+      do {
+        this.again = false;
+        received += await this.cycle() || 0;
+      } while (this.again);
+      return received;
+    })().finally(() => { this.running = null; });
     return this.running;
   }
 
@@ -126,6 +131,7 @@ class Sync {
     const { refreshToken, projectId } = this.settings.get();
     if (!refreshToken) return this.setStatus('off');
     this.setStatus('syncing');
+    let received = 0; // kept if sending fails after receiving
     try {
       const base = `projects/${projectId}/databases/(default)/documents`;
       const api = `https://firestore.googleapis.com/v1/${base}`;
@@ -138,7 +144,7 @@ class Sync {
       }
       const rows = await this.call(`${api}:runQuery`, { method: 'POST', headers, body: JSON.stringify({ structuredQuery: query }) });
       const docs = rows.filter(x => x.document).map(x => x.document);
-      const received = this.store.merge(docs.map(fromDoc));
+      received = this.store.merge(docs.map(fromDoc));
       if (docs.length) this.store.data.cursor = docs[docs.length - 1].fields.syncedAt.timestampValue;
       this.store.save();
 
@@ -161,6 +167,12 @@ class Sync {
       this.setStatus('synced');
       return received;
     } catch (e) {
+      this.failed(e);
+      return received;
+    }
+  }
+
+  failed(e) {
       if (/TOKEN_EXPIRED|INVALID_REFRESH_TOKEN|USER_DISABLED|USER_NOT_FOUND/.test(e.message)) {
         this.settings.set({ refreshToken: null });
         return this.setStatus('error', 'Please sign in again in Settings.');
@@ -168,7 +180,6 @@ class Sync {
       if (e.status === 403) return this.setStatus('error', 'Firebase refused access. Check that your Google email is in the security rules.');
       if (!e.status) return this.setStatus('offline', 'No internet. Changes are saved here and will sync later.');
       this.setStatus('error', e.message);
-    }
   }
 }
 

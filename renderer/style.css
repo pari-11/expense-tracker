@@ -205,6 +205,9 @@ body.welcoming header, body.welcoming main { display:none; }
 #welcome:not([hidden]) { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; background:var(--accent); }
 #welcome form { width:420px; text-align:center; padding:28px; }
 #welcome img { width:100%; margin-bottom:6px; }
+#welcome .damaged { width:420px; text-align:center; padding:28px; }
+#modal label.check { display:flex; align-items:center; gap:8px; }
+#modal label.check input { width:auto; }
 #welcome label { text-align:left; }
 #welcome button { width:100%; margin-top:6px; padding:10px; }
 

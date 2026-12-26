@@ -5,6 +5,8 @@
 
   function inRange(rec, from, to) {
     const d = rec.data.date || '';
+    // With a date filter on, an entry without a date cannot be placed, so it is left out.
+    if ((from || to) && !d) return false;
     return (!from || d >= from) && (!to || d <= to);
   }
 

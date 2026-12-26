@@ -95,6 +95,34 @@ test('changing folder keeps entries from both places', () => {
   assert.equal(new Store(oldDir).live().length, 1);
 });
 
+test('a sync asked for during another reports what both received', async () => {
+  const { sync } = await laptop(fakeCloud());
+  const found = [0, 1]; // nothing the first time, one entry the second
+  sync.cycle = async () => found.shift();
+  const first = sync.run();
+  sync.run();
+  assert.equal(await first, 1);
+});
+
+test('a damaged data file is filled in again from the latest copy', () => {
+  const s = tmp();
+  s.put({ type: 'event', data: { name: 'Stall' } });
+  s.snapshot('auto');
+  fs.writeFileSync(s.file, '{bad');
+  const after = new Store(s.dir);
+  assert.ok(after.loadError);
+  after.recover();
+  assert.equal(after.loadError, undefined);
+  assert.equal(new Store(s.dir).live().length, 1);
+});
+
+test('with a date filter, entries without a date are left out either way', () => {
+  const records = [{ type: 'expense', eventId: 'e', data: { date: '', amount: 7 } }];
+  assert.equal(Calc.stats(records, ['e']).spent, 7);
+  assert.equal(Calc.stats(records, ['e'], '2026-01-01', '').spent, 0);
+  assert.equal(Calc.stats(records, ['e'], '', '2026-12-31').spent, 0);
+});
+
 test('reads a pasted firebase config', () => {
   assert.deepEqual(parseConfig('const firebaseConfig = {\n apiKey: "AIzaX",\n projectId: "my-stall",\n};'), { apiKey: 'AIzaX', projectId: 'my-stall' });
   assert.throws(() => parseConfig('hello'));

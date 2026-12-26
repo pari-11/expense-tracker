@@ -59,7 +59,7 @@ const path = require('path');
   console.log('label deleted:', (await page.locator('dialog .label-row input:not([type=color])').evaluateAll(els => els.map(e => e.value))).join() === 'Paid back,Sponsored');
   // Put the second label first, with the keys and then back by dragging.
   const order = () => page.locator('dialog .label-row input:not([type=color])').evaluateAll(els => els.map(e => e.value).join());
-  const saved = first => page.waitForFunction(async name => (await window.api.state()).records.some(r => r.type === 'label' && r.data.label === name && r.data.order === 0), first);
+  const saved = first => page.waitForFunction(async name => (await window.api.state()).records.some(r => r.id === 'builtin-shared-labels-_rows' && r.data.ids[0] === name), first);
   await page.locator('dialog').getByRole('button', { name: 'Move label Sponsored' }).press('ArrowUp'); await saved('Sponsored');
   await done(); await click('Edit labels');
   console.log('order kept:', await order() === 'Sponsored,Paid back');
