@@ -1136,7 +1136,7 @@ function renderStatus() {
 function render() {
   const event = events().find(e => e.id === ui.tab);
   if (!event) ui.tab = 'overview';
-  const tab = (id, label) => h('button', { class: ui.tab === id ? 'on' : '', onclick: () => { ui.tab = id; ui.section = 'dashboard'; ui.search = ''; render(); } }, label);
+  const tab = (id, label) => h('button', { class: ui.tab === id ? 'on' : '', title: label, onclick: () => { ui.tab = id; ui.section = 'dashboard'; ui.search = ''; render(); } }, label);
   $('#tabs').replaceChildren(tab('overview', 'Overview'), ...events().map(e => tab(e.id, e.data.name)), h('button', { onclick: () => editEvent() }, '+ New'));
   const focused = document.activeElement && document.activeElement.id === 'search';
   $('#view').replaceChildren(...(event ? eventView(event) : overview()).filter(Boolean));
