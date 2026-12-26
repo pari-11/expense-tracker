@@ -5,7 +5,14 @@ async function buildWorkbook(records, { eventIds, from, to }) {
   const book = new ExcelJS.Workbook();
   // The Classes tab is not a stored event.
   const classes = { id: 'classes', type: 'event', data: { name: 'Classes', kind: 'Classes' } };
-  const events = [classes, ...records.filter(r => r.type === 'event')].filter(r => eventIds.includes(r.id));
+  const kits = { id: 'kits', type: 'event', data: { name: 'Kits', kind: 'Kits' } };
+  // Exporting the Kits tab takes what it shows: every stall's "Kits" entries, its own, and all buyers.
+  if (eventIds.length === 1 && eventIds[0] === 'kits') {
+    const isKit = r => (r.data.labels || []).some(l => /^kits$|^kit sale$/i.test(l));
+    records = records.filter(r => !['income', 'expense', 'topay'].includes(r.type) || r.eventId === 'kits' || (r.type !== 'topay' && isKit(r)));
+    eventIds = ['classes', 'kits', ...records.filter(r => r.type === 'event').map(r => r.id)];
+  }
+  const events = [classes, kits, ...records.filter(r => r.type === 'event')].filter(r => eventIds.includes(r.id));
   const nameOf = id => (events.find(e => e.id === id) || { data: {} }).data.name || '';
 
   const addSheet = (title, columns, rows) => {
@@ -25,13 +32,13 @@ async function buildWorkbook(records, { eventIds, from, to }) {
 
   const all = Calc.stats(records, eventIds, from, to);
   const section = (title, key, list, base) => {
-    const fields = records.filter(r => r.type === 'field' && r.data.section === key && eventIds.includes(r.eventId));
+    const fields = records.filter(r => r.type === 'field' && !r.data.builtin && (r.eventId === 'shared' || (r.data.section === key && eventIds.includes(r.eventId))));
     const labels = [...new Set(fields.map(f => f.data.label))];
     addSheet(title, ['Event', ...base.map(b => b[0]), ...labels], list.map(r => [
       nameOf(r.eventId),
       ...base.map(b => b[1](r)),
       ...labels.map(label => {
-        const f = fields.find(x => x.eventId === r.eventId && x.data.label === label);
+        const f = fields.find(x => (x.eventId === r.eventId || x.eventId === 'shared') && x.data.label === label && (r.data.custom || {})[x.id] !== undefined);
         return f ? (r.data.custom || {})[f.id] ?? '' : '';
       })
     ]));
@@ -39,21 +46,21 @@ async function buildWorkbook(records, { eventIds, from, to }) {
   const get = k => r => r.data[k] ?? '';
   // Expense quantities are typed as text so that "-" is allowed; numbers go in as numbers.
   const quantity = r => Number(r.data.quantity) || (r.data.quantity ?? '');
-  const labels = r => [...new Set([...(r.data.labels || [r.data.label, r.data.category]), r.data.activity === 'Kits' ? 'Kit' : r.data.activity].filter(Boolean))].join(', ');
+  const labels = r => [...new Set([...(r.data.labels || [r.data.label, r.data.category]), r.data.activity].filter(Boolean).map(l => l === 'Kit sale' ? 'Kits' : l))].join(', ');
   const nameOfPerson = p => p ? p.data.child || p.data.parent : '';
 
   section('Expenses', 'expense', all.expenses, [['Date', get('date')], ['Item', get('item')], ['Quantity', quantity], ['Rate', get('rate')], ['Amount', get('amount')],
-    ['Paid by', get('paidBy')], ['Labels', labels], ['Notes', get('notes')]]);
+    ['Paid by', get('paidBy')], ['Labels', labels], ['Groups', get('group')], ['Notes', get('notes')]]);
   section('Income', 'income', all.income, [['Date', get('date')], ['Source', get('source')],
     ['Who paid', r => nameOfPerson(records.find(p => p.id === r.data.personId)) || r.data.payer || ''],
-    ['Quantity', quantity], ['Amount', get('amount')], ['Labels', labels], ['Notes', get('notes')]]);
+    ['Quantity', quantity], ['Amount', get('amount')], ['Labels', labels], ['Groups', get('group')], ['Notes', get('notes')]]);
   section('To pay', 'topay', records.filter(r => r.type === 'topay' && eventIds.includes(r.eventId)), [['Pay to', get('payee')], ['For what', get('what')],
-    ['Amount', get('amount')], ['Pay by', get('due')], ['Paid', r => r.data.paid ? 'Yes' : 'No'], ['Labels', labels]]);
+    ['Amount', get('amount')], ['Pay by', get('due')], ['Paid', r => r.data.paid ? 'Yes' : 'No'], ['Labels', labels], ['Groups', get('group')]]);
   for (const [title, type] of [['Kit buyers', 'buyer'], ['Class students', 'student']]) {
     section(title, type, records.filter(r => r.type === type && eventIds.includes(r.eventId)), [["Child's name", get('child')],
       ["Parent's name", get('parent')], ['Phone', get('phone')], ['Age', get('age')],
       ['Paid', r => all.income.filter(i => i.data.personId === r.id).reduce((sum, i) => sum + Calc.num(i.data.amount), 0)],
-      ['Labels', labels], ['Notes', get('notes')]]);
+      ['Labels', labels], ['Groups', get('group')], ['Notes', get('notes')]]);
   }
   return book;
 }

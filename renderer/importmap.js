@@ -6,6 +6,7 @@
   const date = ['date', 'Date', 'dt day'];
   const label = ['label', 'Labels', 'label tags category activity'];
   const notes = ['notes', 'Notes', 'note remarks comment'];
+  const group = ['group', 'Groups', 'group'];
   const person = (what, many) => [
     ['child', "Child's name", 'childname child studentname student name'],
     ['parent', "Parent's name", 'parentname parent guardian'],
@@ -14,15 +15,15 @@
     ['payFor', what, `${clean(what)}name batch source`],
     ['payQty', many, `${clean(many)} numberofchildren noofchildren quantity qty`],
     ['payAmount', 'Amount paying', 'amountpaid amount fee fees total'],
-    label, notes
+    label, group, notes
   ];
   const FIELDS = {
     expense: [date, ['item', 'Item', 'itemname particulars description expense material'], ['quantity', 'Quantity', 'qty units nos'],
       ['rate', 'Rate', 'price unitprice priceperunit rateperunit cost'], ['amount', 'Amount', 'total totalamount amt'],
-      ['paidBy', 'Paid by', ''], label, notes],
+      ['paidBy', 'Paid by', ''], label, group, notes],
     income: [date, ['source', 'Source', 'kit class kitname classname product item'],
       ['payer', 'Who paid', 'paidby customer name receivedfrom'], ['quantity', 'Quantity', 'qty howmany children numberofchildren'],
-      ['amount', 'Amount', 'total totalamount amt fee'], label, notes],
+      ['amount', 'Amount', 'total totalamount amt fee'], label, group, notes],
     buyer: person('Kit', 'How many'),
     student: person('Class', 'Children')
   };

@@ -1,6 +1,6 @@
 const $ = sel => document.querySelector(sel);
 let S = { records: [], status: { state: 'off' }, account: null };
-const ui = { tab: 'overview', section: 'dashboard', kind: 'All', from: '', to: '', search: '', drafts: {}, sort: localStorage.getItem('sort') || '', view: localStorage.getItem('view') || '' };
+const ui = { tab: 'overview', section: 'dashboard', from: '', to: '', search: '', drafts: {}, sort: localStorage.getItem('sort') || '', view: localStorage.getItem('view') || '' };
 
 // Builds DOM nodes; text is never treated as HTML.
 function h(tag, props = {}, ...kids) {
@@ -20,12 +20,47 @@ const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000
 const niceDate = d => d ? d.split('-').reverse().join('/') : '';
 // Classes is a tab of its own, always there; the others are the stalls and camps the family adds.
 const CLASSES = { id: 'classes', type: 'event', data: { name: 'Classes', kind: 'Classes', created: 0 } };
-const stalls = () => S.records.filter(r => r.type === 'event').sort((a, b) => (a.data.created || 0) - (b.data.created || 0));
-const events = () => [CLASSES, ...stalls()];
-const sectionsFor = eventId => ['expense', 'topay', 'income', eventId === CLASSES.id ? 'student' : 'buyer'];
+// Kits is also always there. It shows every stall's entries labelled "Kits", and holds the sales and
+// costs that happened at no stall, such as online orders.
+const KITS = { id: 'kits', type: 'event', data: { name: 'Kits', kind: 'Kits', created: 0 } };
+const KIT_WORDS = { income: { tab: 'sales', one: 'sale' }, buyer: { tab: 'buyers', one: 'buyer' }, expense: { tab: 'costs', one: 'cost' } };
+const words = (eventId, type) => ({ ...SECTIONS[type], ...(eventId === KITS.id ? KIT_WORDS[type] : {}) });
+const isKit = r => labelsIn(r).some(l => l.toLowerCase() === 'kits');
+// The entries one list shows. An entry stays where it was made; Kits only shows it as well.
+const entriesOf = (eventId, type) => [...S.records.filter(r => r.type === type &&
+  (r.eventId === eventId || (eventId === KITS.id && (type === 'buyer' || isKit(r))))), ...(type === 'buyer' ? unnamedSales(eventId) : [])];
+// A stall's place is where its tab was dragged to; new ones go last.
+const stalls = () => S.records.filter(r => r.type === 'event').sort((a, b) => (a.data.order ?? a.data.created ?? 0) - (b.data.order ?? b.data.created ?? 0));
+const events = () => [CLASSES, KITS, ...stalls()];
+const sectionsFor = eventId => eventId === KITS.id ? ['income', 'buyer', 'expense']
+  : ['expense', 'topay', 'income', eventId === CLASSES.id ? 'student' : 'buyer'];
+// Fields added in "Your fields". One "added to all tabs" is kept under 'shared' and shows everywhere.
 const customFields = (eventId, section) => S.records
-  .filter(r => r.type === 'field' && r.eventId === eventId && r.data.section === section)
+  .filter(r => r.type === 'field' && !r.data.builtin && (r.eventId === 'shared' || (r.eventId === eventId && r.data.section === section)))
   .sort((a, b) => a.data.created - b.data.created);
+// What "Your fields" changed about a built-in field. The id is fixed, so two laptops change the same record.
+const builtinId = (eventId, section, name) => `builtin-${eventId}-${section}-${name}`;
+const override = (eventId, section, name) => (S.records.find(r => r.id === builtinId(eventId, section, name)) || { data: {} }).data;
+// Totals and sorting need these, so they can be renamed but not hidden.
+const locked = sp => sp.required || ['date', 'amount', 'payAmount', 'child', 'parent'].includes(sp.name);
+const headOf = sp => sp.head || sp.label.split(' (')[0];
+const shape = (eventId, type, specs) => specs.flatMap(sp => {
+  const o = override(eventId, type, sp.name);
+  if ((o.hidden || sp.hidden) && !locked(sp)) return [];
+  return [o.label ? { ...sp, label: o.label, head: o.label, renamed: true } : sp];
+});
+// Groups (one per entry: which kit, say) is built in, with one list of choices for every tab. The choices,
+// and the field's name, are in one shared record. A choice typed only on a row, by import, counts too.
+const GROUPS_ID = 'builtin-shared-groups';
+const groups = () => (S.records.find(r => r.id === GROUPS_ID) || { data: {} }).data;
+const groupNames = () => [...new Set([...(groups().options || []), ...S.records.map(r => r.data.group).filter(Boolean)])];
+const groupSpec = () => ({ name: 'group', label: groups().name || 'Groups', head: groups().name || 'Groups', renamed: !!groups().name, kind: 'dropdown', options: groupNames() });
+const putGroups = patch => window.api.put({ id: GROUPS_ID, type: 'field', eventId: 'shared', data: { ...groups(), builtin: '_groups', ...patch } });
+// "View by" is for words and dates, not numbers. Labels and Groups have it unless it is switched off.
+const canView = sp => sp.name !== 'quantity' && !['number', 'short', 'tel'].includes(sp.kind);
+const viewOn = (eventId, type, sp) => canView(sp) && !!(sp.custom ? sp.viewBy : override(eventId, type, sp.name).viewBy ?? ['label', 'group'].includes(sp.name));
+// A dropdown's names, and any a row holds that is not among them (an imported one, say).
+const optionsOf = f => [...new Set([...(f.data.options || []), ...S.records.map(r => (r.data.custom || {})[f.id]).filter(Boolean)])];
 const used = (key, defaults) => [...new Set([...defaults, ...S.records.map(r => r.data[key]).filter(Boolean)])];
 
 function toast(message) {
@@ -86,7 +121,7 @@ const confirmBox = (title, text, action) => openModal(title, h('p', {}, text), '
 
 // The labels on an entry. Older entries have a single data.label, a category or an activity: all labels now.
 const labelsIn = r => [...new Set([...(r.data.labels || [r.data.label, r.data.category]),
-  r.data.activity === 'Kits' ? 'Kit' : r.data.activity].filter(Boolean))];
+  r.data.activity].filter(Boolean).map(l => l === 'Kit sale' ? 'Kits' : l))];
 
 // Labels are the same on every tab. A label's colour is kept in a record of type "label"; the latest one wins.
 const PLAIN = '#eef2fa';
@@ -102,6 +137,47 @@ function paint(el, color) {
   el.style.background = el.style.borderColor = color;
   el.style.color = red * 0.299 + green * 0.587 + blue * 0.114 > 150 ? '#1d2a44' : '#fff';
   return el;
+}
+
+// Held by its handle, a thing can be dragged to another place among its neighbours. The arrow keys do
+// the same. "done" gets the box they are in; each thing says what it is through item.key().
+let dragged = null;
+const grip = what => h('button', { type: 'button', class: 'handle', 'aria-label': `Move ${what}`, title: 'Hold and drag to move' }, '\u283F');
+const orderIn = parent => [...parent.children].filter(x => x.key).map(x => x.key());
+function movable(item, handle, key, done, across) {
+  item.key = key;
+  const end = () => { item.draggable = false; };
+  handle.addEventListener('pointerdown', () => { item.draggable = true; });
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('keydown', e => {
+    const next = e.key === 'ArrowUp' ? item.previousElementSibling : e.key === 'ArrowDown' ? item.nextElementSibling : null;
+    if (!next || !next.key) return;
+    e.preventDefault();
+    if (e.key === 'ArrowUp') next.before(item); else next.after(item);
+    handle.focus();
+    done(item.parentElement);
+  });
+  item.addEventListener('dragstart', e => {
+    if (e.target !== item) return;
+    dragged = item;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', '');
+  });
+  item.addEventListener('dragover', e => {
+    if (!dragged || dragged.parentElement !== item.parentElement) return;
+    e.preventDefault();
+    if (dragged === item) return;
+    const { top, left, height, width } = item.getBoundingClientRect();
+    if (across ? e.clientX < left + width / 2 : e.clientY < top + height / 2) item.before(dragged); else item.after(dragged);
+  });
+  item.addEventListener('drop', e => e.preventDefault());
+  item.addEventListener('dragend', e => {
+    if (e.target !== item) return;
+    end();
+    dragged = null;
+    done(item.parentElement);
+  });
+  return item;
 }
 
 // The labels made in "Edit labels", each a button: tap to put it on the entry, tap again to take it off.
@@ -139,6 +215,9 @@ function input(spec, value) {
   let el;
   if (spec.kind === 'select') {
     el = h('select', attrs, spec.options.map(([v, t]) => h('option', { value: v }, t)));
+  } else if (spec.kind === 'dropdown') {
+    const names = [...new Set(['', ...(spec.options || []), value || ''])];
+    el = h('select', { ...attrs, class: 'pretty' }, names.map(v => h('option', { value: v }, v || '—')));
   } else if (spec.kind === 'area') {
     el = h('textarea', { ...attrs, rows: 2 });
   } else {
@@ -151,13 +230,22 @@ function input(spec, value) {
 }
 
 // ---------- sections ----------
-// "Kit sale" and "Class fee" say what sort of income it is, so they are labels, not sources.
+// "Kits" and "Class fee" say what sort of income it is, so they are labels, not sources.
 const GENERIC = ['Kit sale', 'Class fee'];
 const sources = eventId => [...new Set([
   ...S.records.filter(r => r.type === 'income' && r.data.source && !GENERIC.includes(r.data.source)).map(r => r.data.source)
 ])];
 const isPerson = type => type === 'buyer' || type === 'student';
-const paymentsOf = id => S.records.filter(r => r.type === 'income' && r.data.personId === id);
+// A kit sale with no buyer noted still has a row under buyers, to be filled in. The row is not saved:
+// its id is "sale-" and the sale's own, and the sale counts as its payment.
+const saleOf = id => id.startsWith('sale-') && S.records.find(r => r.id === id.slice(5));
+const paymentsOf = id => saleOf(id) ? [saleOf(id)] : S.records.filter(r => r.type === 'income' && r.data.personId === id);
+const unnamedSales = eventId => S.records.filter(r => r.type === 'income' && (eventId === KITS.id || r.eventId === eventId) && isKit(r) &&
+  !S.records.some(p => p.id === r.data.personId)).map(sale => ({
+  id: 'sale-' + sale.id, type: 'buyer', eventId: sale.eventId, sale, updatedAt: sale.updatedAt,
+  data: { child: sale.data.payer || '', parent: '', phone: '', age: '', notes: '', labels: labelsIn(sale), custom: {}, group: sale.data.group,
+    added: sale.data.added || sale.updatedAt, order: sale.data.buyerOrder, kitsOrder: sale.data.buyerKitsOrder }
+}));
 const paid = id => paymentsOf(id).reduce((sum, r) => sum + Calc.num(r.data.amount), 0);
 const personName = p => p ? p.data.child || p.data.parent : '';
 // The customer with this child's or parent's name, looking in the list that fits the payment first.
@@ -175,9 +263,9 @@ async function linkPayer(eventId, next) {
   const current = S.records.find(r => r.id === next.personId);
   if (current && name === personName(current)) return;
   let person = name && findPerson(eventId, name, next.labels);
-  const type = next.labels.includes('Kit sale') ? 'buyer' : next.labels.includes('Class fee') ? 'student' : null;
+  const type = next.labels.includes('Kits') ? 'buyer' : next.labels.includes('Class fee') ? 'student' : null;
   if (name && !person && type) {
-    const data = { child: name, parent: '', phone: '', age: '', notes: '', labels: [], custom: {}, added: Date.now() };
+    const data = { child: name, parent: '', phone: '', age: '', notes: '', labels: [], custom: {}, group: next.group, added: Date.now() };
     person = { id: await window.api.put({ type, eventId, data }), type, data };
   }
   next.personId = person ? person.id : '';
@@ -245,7 +333,7 @@ const SECTIONS = {
     columns: [['Date', r => niceDate(r.data.date)], ['Source', r => r.data.source], ['Who paid', r => personName(S.records.find(p => p.id === r.data.personId)) || r.data.payer], ['Qty', r => r.data.quantity, 'num'], ['Amount', r => money(Calc.num(r.data.amount)), 'num']]
   },
   buyer: {
-    tab: 'kit buyers', one: 'kit buyer', what: 'Kit sale',
+    tab: 'kit buyers', one: 'kit buyer', what: 'Kits',
     specs: personSpecs,
     columns: [...personColumns, paidColumn]
   },
@@ -257,7 +345,7 @@ const SECTIONS = {
 };
 
 // The amount typed on a person's form is kept as their income entry.
-const ownPayment = id => S.records.find(r => r.type === 'income' && r.data.fromPerson && r.data.personId === id);
+const ownPayment = id => saleOf(id) || S.records.find(r => r.type === 'income' && r.data.fromPerson && r.data.personId === id);
 const paymentSpecs = (type, eventId) => {
   return [
     type === 'buyer' ? { name: 'payQty', label: 'How many kits', head: 'How many', kind: 'number' }
@@ -271,7 +359,7 @@ const paymentSpecs = (type, eventId) => {
 const entryValues = data => {
   const pay = ((data.id && ownPayment(data.id)) || { data: {} }).data;
   return name => name === 'label' ? JSON.stringify(labelsIn({ data })) : name.startsWith('c_') ? (data.custom || {})[name.slice(2)]
-    : name === 'payQty' ? pay.quantity : name === 'payAmount' ? pay.amount : name === 'payFor' ? pay.source
+    : name === 'payQty' ? pay.quantity : name === 'payAmount' ? pay.amount : name === 'payFor' ? pay.source ?? data.payFor
     : name === 'payer' ? personName(S.records.find(p => p.id === data.personId)) || data.payer : data[name];
 };
 function readPayment(get) {
@@ -281,7 +369,7 @@ function readPayment(get) {
   if (what && amount === '') throw new Error('Enter the amount paying (0 if it was free).');
   return { quantity, amount, what };
 }
-async function savePayment(type, eventId, personId, personLabels, { quantity, amount, what }) {
+async function savePayment(type, eventId, personId, personLabels, { quantity, amount, what }, group) {
   const old = ownPayment(personId);
   if (amount === '') {
     if (old) await window.api.remove(old.id);
@@ -291,7 +379,7 @@ async function savePayment(type, eventId, personId, personLabels, { quantity, am
   const { label, category, activity, ...rest } = data;
   const labels = paymentLabels(type, personLabels, labelsIn({ data }));
   const source = what || (GENERIC.includes(data.source) ? '' : data.source) || (type === 'buyer' ? 'Kit' : 'Class');
-  await window.api.put({ id: old && old.id, type: 'income', eventId, data: { ...rest, source, personId, fromPerson: true, quantity, amount, labels } });
+  await window.api.put({ id: old && old.id, type: 'income', eventId, data: { ...rest, source, personId, fromPerson: true, quantity, amount, labels, group: group || rest.group || '' } });
 }
 
 // An expense's amount is quantity × rate, unless the amount was typed: a typed amount is never changed.
@@ -358,50 +446,204 @@ async function saveEntry(type, eventId, rec, get) {
     if (next.amount === '') throw new Error('Enter the amount, or a rate.');
   }
   next.added = rec ? added(rec) : Date.now();
+  next.group = get('group');
   next.labels = JSON.parse(get('label') || '[]');
   delete next.label;
   delete next.category;
   delete next.activity;
   if (isPerson(type) && !next.child && !next.parent) throw new Error("Enter the child's name or the parent's name.");
-  for (const f of customFields(eventId, type)) next.custom[f.id] = get('c_' + f.id);
+  // A row shown in Kits can be a stall's, with fields of both.
+  const fields = [...customFields(eventId, type), ...(rec && eventId !== KITS.id ? customFields(KITS.id, type).filter(f => get('c_' + f.id) !== '') : [])];
+  for (const f of fields) next.custom[f.id] = get('c_' + f.id);
   if (type === 'income') await linkPayer(eventId, next);
   const payment = isPerson(type) && readPayment(get); // checked before anything is saved
-  const id = await window.api.put({ id: rec && rec.id, type, eventId, data: next });
-  if (payment) await savePayment(type, eventId, id, next.labels, payment);
+  const sale = rec && rec.sale;
+  if (sale) { delete next.order; delete next.kitsOrder; }
+  const id = await window.api.put({ id: rec && !sale ? rec.id : undefined, type, eventId, data: next });
+  if (sale) {
+    const { payer, ...kept } = sale.data;
+    await window.api.put({ id: sale.id, type: 'income', eventId, data: { ...kept, personId: id, fromPerson: true } });
+    S = await window.api.state();
+  }
+  // Emptying the amount on such a row leaves the sale as it is; it is deleted under Income or Sales.
+  if (payment && !(sale && payment.amount === '')) await savePayment(type, eventId, id, next.labels, payment, next.group);
 }
 
-const customSpecs = (eventId, type) => customFields(eventId, type).map(f => ({ name: 'c_' + f.id, label: f.data.label, kind: f.data.kind, custom: true }));
+const customSpecs = (eventId, type) => customFields(eventId, type).map(f => ({ name: 'c_' + f.id, label: f.data.label, head: f.data.label, hidden: f.data.hidden,
+  kind: f.data.kind, custom: true, viewBy: f.data.viewBy, options: f.data.kind === 'dropdown' ? optionsOf(f) : undefined }));
+
+// A list's fields in the order its columns have.
+function fieldList(eventId, type) {
+  const own = SECTIONS[type].specs(eventId);
+  const last = sp => sp.name === 'label' || sp.name === 'notes';
+  const list = [...own.filter(sp => !last(sp)), ...customSpecs(eventId, type), ...(isPerson(type) ? paymentSpecs(type, eventId) : []), ...own.filter(last)];
+  const labelAt = list.findIndex(sp => sp.name === 'label');
+  if (labelAt >= 0) list.splice(2, 0, ...list.splice(labelAt, 1));
+  list.splice(list.findIndex(sp => sp.name === 'label') + 1, 0, groupSpec());
+  return list;
+}
 
 function editEntry(type, eventId, preset) {
   const start = entryValues({ date: today(), ...preset });
-  const body = [
-    ...SECTIONS[type].specs(eventId).map(sp => input(sp, start(sp.name))),
-    ...customSpecs(eventId, type).map(sp => input(sp)),
-    ...(isPerson(type) ? paymentSpecs(type, eventId).map(sp => input(sp)) : [])
-  ];
-  const flags = type === 'expense' ? ['amountAuto', 'qtyAuto'].map(name => h('input', { type: 'hidden', name })) : [];
-  openModal(`Add ${SECTIONS[type].one}`, [...body, ...flags], 'Save', form =>
+  const body = shape(eventId, type, fieldList(eventId, type)).map(sp => input(sp, start(sp.name)));
+  // The amount is worked out from quantity and rate, so those two are there even when hidden.
+  const flags = type === 'expense' ? ['amountAuto', 'qtyAuto', ...['quantity', 'rate'].filter(name => override(eventId, type, name).hidden)]
+    .map(name => h('input', { type: 'hidden', name })) : [];
+  openModal(`Add ${words(eventId, type).one}`, [...body, ...flags], 'Save', form =>
     saveEntry(type, eventId, null, name => (form.elements.namedItem(name) || { value: '' }).value.trim()));
   const box = name => $('#modal').querySelector(`[name="${name}"]`);
   if (type === 'expense') autoAmount({ quantity: box('quantity'), rate: box('rate'), amount: box('amount'), amountAuto: box('amountAuto'), qtyAuto: box('qtyAuto') });
 }
 
-function editFields(eventId, type) {
-  const rows = customFields(eventId, type).map(f => h('div', { class: 'bar' }, h('span', {}, `${f.data.label} (${f.data.kind})`),
-    h('button', {
-      type: 'button', class: 'small danger push',
-      onclick: () => confirmBox('Delete field?', `"${f.data.label}" and what was typed in it will be hidden from this tab.`, async () => { await window.api.remove(f.id); })
-    }, 'Delete')));
-  const chooser = h('div', { class: 'bar' }, sectionsFor(eventId).map(t =>
-    h('button', { type: 'button', class: 'chip small' + (t === type ? ' on' : ''), onclick: () => editFields(eventId, t) }, SECTIONS[t].tab)));
-  openModal(`Your fields: ${SECTIONS[type].tab}`, [
-    chooser,
-    ...rows,
-    input({ name: 'label', label: 'New field name', required: true }),
-    input({ name: 'kind', label: 'What goes in it', kind: 'select', options: [['text', 'Text'], ['number', 'Number'], ['date', 'Date']] })
-  ], 'Add field', async form => {
-    await window.api.put({ type: 'field', eventId, data: { section: type, label: form.elements.namedItem('label').value.trim(), kind: form.elements.namedItem('kind').value, created: Date.now() } });
+const KINDS = [['text', 'Text'], ['number', 'Number'], ['date', 'Date'], ['dropdown', 'Dropdown']];
+const kindName = kind => kind === 'dropdown' ? 'Dropdown' : kind === 'labels' ? 'Labels' : kind === 'date' ? 'Date'
+  : kind === 'number' || kind === 'short' ? 'Number' : kind === 'tel' ? 'Phone' : 'Text';
+
+// Every field of a list in one table, in the order of its columns, built-in and added alike. A name can be
+// typed over; switches show or hide a field and give it a "View by" button; a dropdown's choices open
+// under its row. As in "Edit labels", a change is saved as soon as it is made.
+function editFields(eventId, type, focus) {
+  const opened = ui.openChoices || (ui.openChoices = new Set()); // dropdowns whose choices are open
+  const save = (job, next) => Promise.resolve().then(job).then(refresh)
+    .then(() => editFields(eventId, type, typeof next === 'function' ? next() : next)).catch(fail);
+  const enter = action => e => { if (e.key === 'Enter') { e.preventDefault(); action(e.target); } };
+  // Every control has a key, so that after a redraw the keyboard is still where it was.
+  const textBox = (key, value, label, onchange) => {
+    const box = h('input', { 'data-key': key, 'aria-label': label, onkeydown: enter(el => el.blur()), onchange: () => onchange(box.value.trim(), box) });
+    box.value = value;
+    return box;
+  };
+  const toggle = (key, label, on, change) => {
+    const box = h('input', { type: 'checkbox', class: 'switch', role: 'switch', 'data-key': key, 'aria-label': label, title: label, onchange: () => change(box.checked) });
+    box.checked = on;
+    return box;
+  };
+  // Asks once more before it takes anything away.
+  const sure = (key, text, label, action) => {
+    const button = h('button', { type: 'button', class: 'remove', 'data-key': key, 'aria-label': label, title: label, onclick: () => {
+      if (button.dataset.armed) return action();
+      button.dataset.armed = '1';
+      button.textContent = 'Sure?';
+      button.setAttribute('aria-label', `Press again to ${label.toLowerCase()}`);
+    } }, text);
+    return button;
+  };
+  const none = () => h('span', { class: 'muted' }, h('span', { 'aria-hidden': 'true' }, '\u2014'), h('span', { class: 'sr' }, 'Not available'));
+  const renamed = (options, from, to) => [...new Set(options.map(x => x === from ? to : x).filter(Boolean))];
+
+  const choicesPanel = (id, name, options, setOptions, rename, note) => {
+    const key = 'new choice ' + id;
+    const fresh = h('input', { name: key, 'data-key': key, placeholder: 'New choice', 'aria-label': `New choice in ${name}`, onkeydown: enter(() => add()) });
+    const add = () => {
+      const value = fresh.value.trim();
+      if (!value) return fresh.focus();
+      const same = options.find(x => x.toLowerCase() === value.toLowerCase());
+      if (same) return toast(`"${same}" is already there.`);
+      save(() => setOptions([...options, value]), key);
+    };
+    return h('div', { class: 'choices', id: 'choices-' + id, role: 'group', 'aria-label': `Choices in ${name}` },
+      note && h('p', { class: 'hint' }, note),
+      options.length
+        ? h('ul', {}, options.map(option => h('li', {},
+          textBox(`${id} choice ${option}`, option, `Choice ${option}`, (to, box) => { if (!to) box.value = option; else if (to !== option) save(() => rename(option, to)); }),
+          sure(`${id} remove ${option}`, '\u00D7', `Remove ${option}`, () => save(() => rename(option, ''))))))
+        : h('p', { class: 'hint' }, 'No choices yet.'),
+      h('div', { class: 'add-choice' }, fresh, h('button', { type: 'button', onclick: add }, 'Add choice')));
+  };
+
+  const own = customFields(eventId, type);
+  const rows = fieldList(eventId, type).flatMap(sp => {
+    const f = sp.custom ? own.find(x => 'c_' + x.id === sp.name) : null;
+    const isGroup = sp.name === 'group';
+    const o = override(eventId, type, sp.name);
+    const setBuiltin = patch => window.api.put({ id: builtinId(eventId, type, sp.name), type: 'field', eventId, data: { ...o, section: type, builtin: sp.name, ...patch } });
+    const setOwn = patch => window.api.put({ id: f.id, type: 'field', eventId: f.eventId, data: { ...f.data, ...patch } });
+    const set = f ? setOwn : setBuiltin;
+    const original = isGroup ? 'Groups' : headOf(sp);
+    const name = f ? f.data.label : isGroup ? groupSpec().label : (o.label || original);
+    const rename = to => f ? setOwn({ label: to }) : isGroup ? putGroups({ name: to === original ? '' : to }) : setBuiltin({ label: to === original ? '' : to });
+    const hidden = f ? f.data.hidden : o.hidden;
+    const viewing = f ? !!f.data.viewBy : viewOn(eventId, type, sp);
+    const options = isGroup ? groupNames() : sp.kind === 'dropdown' ? optionsOf(f) : null;
+    const open = !!options && opened.has(sp.name);
+    const where = isGroup ? 'Same on every tab' : f ? (f.eventId === 'shared' ? 'Added by you, all tabs' : 'Added by you, this tab only') : '';
+    const type_ = options
+      ? h('button', { type: 'button', class: 'choices-toggle', 'aria-expanded': String(open), 'aria-controls': 'choices-' + sp.name, 'data-key': sp.name + ' choices',
+          onclick: () => { if (open) opened.delete(sp.name); else opened.add(sp.name); editFields(eventId, type, sp.name + ' choices'); } },
+        `Dropdown, ${options.length} ${options.length === 1 ? 'choice' : 'choices'}`, h('span', { 'aria-hidden': 'true' }, open ? '\u25B4' : '\u25BE'))
+      : h('span', { class: 'kind' }, kindName(sp.kind));
+    const row = h('tr', {},
+      h('td', { class: 'name' },
+        textBox(sp.name + ' name', name, `Name of ${name}`, (to, box) => { if (!to) box.value = name; else if (to !== name) save(() => rename(to)); }),
+        where && h('span', { class: 'where' }, where)),
+      h('td', { class: 't' }, type_),
+      h('td', { class: 'c' }, locked(sp) ? h('span', { class: 'muted' }, 'Always') : toggle(sp.name + ' show', `Show ${name}`, !hidden, on => save(() => set({ hidden: !on })))),
+      h('td', { class: 'c' }, canView(sp) ? toggle(sp.name + ' view', `View by ${name}`, viewing, on => save(() => set({ viewBy: on }))) : none()),
+      h('td', { class: 'a' }, f && sure(sp.name + ' delete', 'Delete', `Delete ${name}`, () => save(() => window.api.remove(f.id)))));
+    if (!open) return [row];
+    // Renaming a choice changes it on every row that has it; an empty name takes it off them.
+    const renameChoice = isGroup
+      ? async (from, to) => {
+        for (const r of S.records.filter(r => r.data.group === from)) await window.api.put({ id: r.id, type: r.type, eventId: r.eventId, data: { ...r.data, group: to } });
+        await putGroups({ options: renamed(groupNames(), from, to) });
+      }
+      : async (from, to) => {
+        for (const r of S.records.filter(r => (r.data.custom || {})[f.id] === from)) {
+          await window.api.put({ id: r.id, type: r.type, eventId: r.eventId, data: { ...r.data, custom: { ...r.data.custom, [f.id]: to } } });
+        }
+        await setOwn({ options: renamed(optionsOf(f), from, to) });
+      };
+    const setOptions = isGroup ? list => putGroups({ options: list }) : list => setOwn({ options: list });
+    return [row, h('tr', { class: 'choices-row' }, h('td', { colspan: 5 },
+      choicesPanel(sp.name, name, options, setOptions, renameChoice, isGroup ? 'These choices are the same on every tab.' : '')))];
   });
+
+  const name = h('input', { name: 'label', 'data-key': 'new name', placeholder: 'For example, Vendor', onkeydown: enter(() => addField()) });
+  const kind = h('select', { name: 'kind', 'data-key': 'new kind' }, KINDS.map(([v, t]) => h('option', { value: v }, t)));
+  const everywhere = h('input', { type: 'checkbox', class: 'switch', role: 'switch', name: 'everywhere', 'data-key': 'new everywhere' });
+  const addField = () => {
+    const label = name.value.trim();
+    if (!label) return name.focus();
+    if (/^groups?$/i.test(label) || label.toLowerCase() === groupSpec().label.toLowerCase()) return toast(`${groupSpec().label} is already built in. Find it in the table.`);
+    if (own.some(f => f.data.label.toLowerCase() === label.toLowerCase())) return toast(`"${label}" is already there.`);
+    let made = '';
+    save(async () => {
+      const id = await window.api.put({ type: 'field', eventId: everywhere.checked ? 'shared' : eventId,
+        data: { section: everywhere.checked ? 'all' : type, label, kind: kind.value, options: [], viewBy: false, created: Date.now() } });
+      // A new dropdown opens at once, ready for its choices.
+      if (kind.value === 'dropdown') { opened.add('c_' + id); made = 'new choice c_' + id; } else made = 'new name';
+    }, () => made);
+  };
+
+  const chooser = h('div', { class: 'bar lists', role: 'group', 'aria-label': 'Which list' }, sectionsFor(eventId).map(t => {
+    const text = words(eventId, t).tab;
+    return h('button', { type: 'button', class: 'chip' + (t === type ? ' on' : ''), 'aria-pressed': String(t === type), 'data-key': 'list ' + t,
+      onclick: () => editFields(eventId, t) }, text[0].toUpperCase() + text.slice(1));
+  }));
+  const modal = $('#modal');
+  const before = modal.open && modal.querySelector('.fields');
+  const scrolled = before ? before.scrollTop : 0;
+  const key = focus || (before && document.activeElement.dataset.key);
+  openModal('Your fields', [
+    chooser,
+    h('div', { class: 'fields' },
+      h('p', { class: 'hint' }, 'Click a name to rename it. "View by" adds a button above the list that splits it into sections. Changes save by themselves.'),
+      h('table', { class: 'field-table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Field'), h('th', { class: 't' }, 'Type'), h('th', { class: 'c' }, 'Show'), h('th', { class: 'c' }, 'View by'),
+          h('th', { class: 'a' }, h('span', { class: 'sr' }, 'Delete')))),
+        h('tbody', {}, rows)),
+      h('section', { class: 'add-field', 'aria-labelledby': 'add-field-title' }, h('h3', { id: 'add-field-title' }, 'Add a field'),
+        h('div', { class: 'add-row' },
+          h('label', { class: 'grow' }, 'Name', name),
+          h('label', {}, 'Type', kind),
+          h('label', { class: 'toggle' }, everywhere, 'All tabs'),
+          h('button', { type: 'button', class: 'primary', onclick: addField }, 'Add field'))))
+  ], '', null);
+  // Nothing is picked until it is chosen, except the control that was in use before a redraw.
+  modal.querySelector('.fields').scrollTop = scrolled;
+  const at = key && [...modal.querySelectorAll('[data-key]')].find(el => el.dataset.key === key);
+  if (at) at.focus({ preventScroll: true }); else modal.querySelector('.lists .on').focus();
+  if (at && focus) at.scrollIntoView({ block: 'nearest' });
 }
 
 // Ready-made colours, so choosing one is a single click. The first is the usual pale blue.
@@ -471,11 +713,6 @@ function editLabels() {
   };
   name.addEventListener('keydown', enter(add));
 
-  let dragged = null;
-  const saveOrder = row => {
-    const names = [...row.parentElement.children].filter(x => x.labelName).map(x => x.labelName());
-    save(() => setOrder(names));
-  };
   const rows = labelsOf().map((label, i) => {
     let current = label;
     const box = h('input', { name: 'l' + i, 'aria-label': `Name of label ${label}`, onkeydown: enter(el => el.blur()) });
@@ -495,32 +732,10 @@ function editLabels() {
       if (remove.textContent === 'Delete') { remove.textContent = 'Sure?'; return; }
       save(() => renameLabel(current, '')).then(redraw);
     } }, 'Delete');
-    // Held by the handle, a row can be dragged to another place. The arrow keys do the same.
-    const handle = h('button', { type: 'button', class: 'handle', 'aria-label': `Move label ${label}`, title: 'Hold and drag to move' }, '\u283F');
+    const handle = grip(`label ${label}`);
     const row = h('div', { class: 'label-row' }, handle, box,
       swatches(colorOf(label) || PLAIN, color => save(() => setColor(current, color))), remove);
-    row.labelName = () => current;
-    handle.addEventListener('pointerdown', () => { row.draggable = true; });
-    handle.addEventListener('pointerup', () => { row.draggable = false; });
-    handle.addEventListener('keydown', e => {
-      const next = e.key === 'ArrowUp' ? row.previousElementSibling : e.key === 'ArrowDown' ? row.nextElementSibling : null;
-      if (!next || !next.labelName) return;
-      e.preventDefault();
-      if (e.key === 'ArrowUp') next.before(row); else next.after(row);
-      handle.focus();
-      saveOrder(row);
-    });
-    row.addEventListener('dragstart', e => { dragged = row; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', current); });
-    row.addEventListener('dragover', e => {
-      if (!dragged) return;
-      e.preventDefault();
-      if (dragged === row) return;
-      const { top, height } = row.getBoundingClientRect();
-      if (e.clientY < top + height / 2) row.before(dragged); else row.after(dragged);
-    });
-    row.addEventListener('drop', e => e.preventDefault());
-    row.addEventListener('dragend', () => { row.draggable = false; dragged = null; saveOrder(row); });
-    return row;
+    return movable(row, handle, () => current, parent => { const names = orderIn(parent); save(() => setOrder(names)); });
   });
 
   openModal('Edit labels', [
@@ -545,7 +760,7 @@ function editEvent(rec) {
     const from = form.elements.namedItem('copy') && form.elements.namedItem('copy').value;
     if (from) {
       for (const f of S.records.filter(r => r.type === 'field' && r.eventId === from)) {
-        await window.api.put({ type: 'field', eventId: id, data: f.data });
+        await window.api.put({ id: f.data.builtin ? builtinId(id, f.data.section, f.data.builtin) : undefined, type: 'field', eventId: id, data: f.data });
       }
     }
     ui.tab = id;
@@ -656,24 +871,38 @@ function confirmRestore(version, when) {
 const tone = n => n > 0 ? 'good' : n < 0 ? 'bad' : '';
 const tile = (label, value, cls = '') => h('div', { class: 'card tile ' + cls }, h('small', {}, label), h('b', {}, value));
 
-function tiles(s, dated) {
+function tiles(s, dated, [inName, outName] = ['Money in', 'Money out']) {
   return h('div', { class: 'tiles' },
-    tile('Money in', money(s.received)),
-    tile('Money out', money(s.spent), 'out'),
+    tile(inName, money(s.received)),
+    tile(outName, money(s.spent), 'out'),
     tile(s.profit < 0 ? 'Cash loss' : 'Cash profit', money(Math.abs(s.profit)), tone(s.profit)));
 }
 
 // Horizontal bars. Each row is [label, out] or [label, out, in].
-function chart(title, rows, paired, tone = '') {
+// Sections (and chart lines) put out of sight, remembered on this laptop.
+const hiddenKeys = () => JSON.parse(localStorage.getItem('hidden') || '[]');
+function setHidden(key, hide) {
+  localStorage.setItem('hidden', JSON.stringify(hide ? [...hiddenKeys(), key] : hiddenKeys().filter(k => k !== key)));
+  render();
+}
+const hideButton = (key, text) => h('button', { type: 'button', class: 'small ghost', 'aria-label': `Hide ${text}`, title: 'Hide this', onclick: () => setHidden(key, true) }, 'Hide');
+const hiddenBar = list => list.length > 0 && h('div', { class: 'bar hidden-bar' }, h('span', { class: 'hint' }, 'Hidden:'),
+  list.map(([key, text]) => h('button', { type: 'button', class: 'chip small', onclick: () => setHidden(key, false) }, `Show ${text}`)));
+
+// "keyOf", if given, lets each line be hidden.
+function chart(title, rows, paired, tone = '', [inName, outName] = ['Money in', 'Money out'], keyOf) {
+  const gone = keyOf ? rows.filter(r => hiddenKeys().includes(keyOf(r[0]))) : [];
+  rows = rows.filter(r => !gone.includes(r));
   const max = Math.max(1, ...rows.flatMap(r => r.slice(1)));
   const bar = (v, cls, name) => h('div', { class: 'fill ' + cls, width: (v / max * 100) + '%', title: `${name}: ${money(v)}` });
   return h('div', { class: 'card' }, h('h2', {}, title),
-    paired && h('div', { class: 'legend' }, ['in', 'out'].map(k => h('span', {}, h('i', { class: 'fill ' + (k === 'in' ? 'in' : '') }), k === 'in' ? 'Money in' : 'Money out'))),
+    paired && h('div', { class: 'legend' }, ['in', 'out'].map(k => h('span', {}, h('i', { class: 'fill ' + (k === 'in' ? 'in' : '') }), k === 'in' ? inName : outName))),
     rows.length ? rows.map(([label, out, inn]) => h('div', { class: 'row' },
-      h('span', { title: label }, label),
-      h('div', { class: 'track' }, paired && bar(inn, 'in', 'Money in'), bar(out, tone, tone ? 'Money in' : 'Money out')),
+      h('span', { title: label }, label, keyOf && h('br'), keyOf && hideButton(keyOf(label), label)),
+      h('div', { class: 'track' }, paired && bar(inn, 'in', inName), bar(out, tone, tone ? inName : outName)),
       h('span', {}, paired ? [money(inn), h('br'), money(out)] : money(out))))
-      : h('p', { class: 'empty' }, 'Nothing added yet.'));
+      : h('p', { class: 'empty' }, gone.length ? 'All lines are hidden.' : 'Nothing added yet.'),
+    hiddenBar(gone.map(r => [keyOf(r[0]), r[0]])));
 }
 
 function svg(tag, attrs, ...kids) {
@@ -685,7 +914,7 @@ function svg(tag, attrs, ...kids) {
 const hover = text => svg('title', {}, text); // shown when the mouse rests on a shape
 
 // Money in beside money out for each month, the latest 12 at most.
-function monthChart(s) {
+function monthChart(s, [inName, outName] = ['Money in', 'Money out']) {
   const { months, undated } = Calc.monthly(s.income, s.expenses);
   const shown = months.slice(-12);
   const notes = [
@@ -715,23 +944,17 @@ function monthChart(s) {
   }
   shown.forEach((m, i) => {
     const mid = left + slot * (i + 0.5);
-    plot.append(bar(mid - width - 1, m.in, 'in', `${name(m.month)}, money in`), bar(mid + 1, m.out, 'out', `${name(m.month)}, money out`),
+    plot.append(bar(mid - width - 1, m.in, 'in', `${name(m.month)}, ${inName}`), bar(mid + 1, m.out, 'out', `${name(m.month)}, ${outName}`),
       svg('text', { class: 'month', x: mid, y: base + 20, 'text-anchor': 'middle' }, name(m.month)));
   });
-  return card(h('div', { class: 'legend' }, ['in', 'out'].map(k => h('span', {}, h('i', { class: 'fill ' + (k === 'in' ? 'in' : '') }), k === 'in' ? 'Money in' : 'Money out'))), plot);
+  return card(h('div', { class: 'legend' }, ['in', 'out'].map(k => h('span', {}, h('i', { class: 'fill ' + (k === 'in' ? 'in' : '') }), k === 'in' ? inName : outName))), plot);
 }
 
 const byLabel = list => Calc.groupBy(list.flatMap(r => (labelsIn(r).length ? labelsIn(r) : ['']).map(label => ({ data: { label, amount: r.data.amount } }))), 'label');
 
-// Money in and out under each label, as [label, out, in].
-function labelRows(s) {
-  const out = new Map(byLabel(s.expenses));
-  const inn = new Map(byLabel(s.income));
-  return [...new Set([...out.keys(), ...inn.keys()])].map(k => [k, out.get(k) || 0, inn.get(k) || 0]);
-}
-
-const table = (heads, rows) => h('table', {},
-  h('thead', {}, h('tr', {}, heads.map(([t, cls]) => h('th', { class: cls || '' }, t)))),
+// "above", if given, is one text for each column, written over its heading.
+const table = (heads, rows, above) => h('table', {},
+  h('thead', {}, above && h('tr', { class: 'sums' }, above.map((t, i) => h('th', { class: heads[i][1] || '' }, t))), h('tr', {}, heads.map(([t, cls]) => h('th', { class: cls || '' }, t)))),
   h('tbody', {}, rows));
 
 function openExport(eventIds, name, from = '', to = '') {
@@ -901,22 +1124,22 @@ function everyone(ids) {
 }
 
 function overview() {
-  const list = events().filter(e => ui.kind === 'All' || e.data.kind === ui.kind);
+  const list = events(); // Overview always shows everything
   const ids = list.map(e => e.id);
   const dated = !!(ui.from || ui.to);
   const s = Calc.stats(S.records, ids, ui.from, ui.to);
   const date = key => h('input', { type: 'date', value: ui[key], onchange: e => { ui[key] = e.target.value; render(); } });
   const bar = h('div', { class: 'bar' },
-    ['All', ...new Set(events().map(e => e.data.kind).filter(Boolean))].map(k => h('button', { class: 'chip' + (ui.kind === k ? ' on' : ''), onclick: () => { ui.kind = k; render(); } }, k)),
     'From', date('from'), 'to', date('to'),
     dated && h('button', { onclick: () => { ui.from = ui.to = ''; render(); } }, 'Clear dates'),
-    h('button', { class: 'push', onclick: () => openExport(ids, `Overview ${ui.kind} ${today()}`, ui.from, ui.to) }, 'Export'));
-  if (!stalls().length && !S.records.some(r => r.eventId === CLASSES.id)) {
+    h('button', { class: 'push', onclick: () => openExport(ids, `Overview ${today()}`, ui.from, ui.to) }, 'Export'));
+  if (!stalls().length && !S.records.some(r => r.eventId === CLASSES.id || r.eventId === KITS.id)) {
     return [h('div', { class: 'card' }, h('h2', {}, 'Start by adding a stall or camp'),
       h('p', {}, 'Each one gets its own tab with expenses, income and customers.'),
       h('button', { class: 'primary', onclick: () => editEvent() }, '+ New stall or camp'))];
   }
-  const rows = list.map(e => ({ e, s: Calc.stats(S.records, [e.id], ui.from, ui.to) }));
+  // On its own, the Kits line is only what was sold or bought at no stall.
+  const rows = list.map(e => ({ e: e.id === KITS.id ? { ...e, data: { ...e.data, name: 'Kits (not at a stall)' } } : e, s: Calc.stats(S.records, [e.id], ui.from, ui.to) }));
   return [bar, tiles(s, dated),
     stillToPay(ids),
     h('div', { class: 'cards' }, monthChart(s), chart('Where the money comes from', byLabel(s.income), false, 'in')),
@@ -974,8 +1197,6 @@ function editableRow(type, eventId, r, specs, extras) {
     return { box, el };
   };
   const main = specs.filter(sp => !UNDER_MORE.includes(sp.name));
-  const labelAt = main.findIndex(sp => sp.name === 'label');
-  if (labelAt >= 0) main.splice(2, 0, ...main.splice(labelAt, 1));
   const hidden = specs.filter(sp => UNDER_MORE.includes(sp.name));
   words.push(...hidden.map(sp => String(start(sp.name) ?? ''))); // Search looks under "More" too
   const cells = main.map(sp => {
@@ -983,6 +1204,12 @@ function editableRow(type, eventId, r, specs, extras) {
     return h('td', { class: 'edit ' + (sp.name === 'label' ? 'label' : sp.kind || 'text') }, sp.kind === 'labels' ? box : el);
   });
   if (type === 'expense') {
+    // Worked out together, so a hidden quantity or rate still has a box, out of sight.
+    for (const name of ['quantity', 'rate']) {
+      if (controls[name]) continue;
+      controls[name] = h('input', { type: 'hidden', name });
+      controls[name].value = initial[name] = stored(name);
+    }
     for (const name of ['amountAuto', 'qtyAuto']) {
       const flag = controls[name] = h('input', { type: 'hidden', name });
       flag.value = initial[name] = start(name) ? '1' : '';
@@ -998,7 +1225,7 @@ function editableRow(type, eventId, r, specs, extras) {
   }, 'More');
   const row = h('tr', {}, cells, extras.map(c => cell(c, r)),
     h('td', { class: 'num' }, saveButton, ' ', moreButton || null, ' ',
-      h('button', { class: 'small ghost danger', onclick: () => confirmBox('Delete this entry?', 'It will be removed from both laptops after they sync.', () => window.api.remove(r.id)) }, 'Delete')));
+      !r.sale && h('button', { class: 'small ghost danger', onclick: () => confirmBox('Delete this entry?', 'It will be removed from both laptops after they sync.', () => window.api.remove(r.id)) }, 'Delete')));
   mark();
   return { row, main, commit, text: [...words, ...extras.map(c => c[1](r))].join('\n').toLowerCase() };
 }
@@ -1010,7 +1237,7 @@ async function setPaid(id, done) {
   await window.api.put({ id, type: 'topay', eventId: item.eventId, data: { ...item.data, paid: done } });
   if (!done) await window.api.remove('paid-' + id);
   else await window.api.put({ id: 'paid-' + id, type: 'expense', eventId: item.eventId, data: {
-    date: today(), item: what || payee, quantity: '', rate: '', amount, paidBy: '', notes: `Paid to ${payee}`, labels: labelsIn(item), custom: {}, added: Date.now() } });
+    date: today(), item: what || payee, quantity: '', rate: '', amount, paidBy: '', notes: `Paid to ${payee}`, group: item.data.group, labels: labelsIn(item), custom: {}, added: Date.now() } });
   await refresh();
 }
 
@@ -1060,12 +1287,17 @@ const byText = (a, b) => String(a || '').localeCompare(String(b || ''), undefine
 // Entries without a date go last, whichever way round.
 const dateOf = r => r.data.date || r.data.due || '';
 const byDate = way => (a, b) => (!dateOf(a) - !dateOf(b)) || way * byText(dateOf(a), dateOf(b));
-function sortsFor(type) {
+// Rows dragged by hand keep their own places. Kits has its own, so that dragging there moves nothing elsewhere.
+const orderKey = eventId => eventId === KITS.id ? 'kitsOrder' : 'order';
+
+function sortsFor(type, eventId) {
+  const key = orderKey(eventId);
   const amount = r => isPerson(type) ? paid(r.id) : Calc.num(r.data.amount);
   const name = r => isPerson(type) ? personName(r) : type === 'expense' ? r.data.item : type === 'topay' ? r.data.payee : r.data.source;
   return [
     ...(isPerson(type) ? [] : type === 'topay' ? [['due-soon', 'Pay by: soonest first', byDate(1)], ['due-late', 'Pay by: latest first', byDate(-1)]]
       : [['date-new', 'Date: newest first', byDate(-1)], ['date-old', 'Date: oldest first', byDate(1)]]),
+    ['mine', 'My order (dragged)', (a, b) => (a.data[key] ?? -1) - (b.data[key] ?? -1)],
     ['added-new', 'Latest added first', (a, b) => added(b) - added(a)],
     ['added-old', 'Oldest added first', (a, b) => added(a) - added(b)],
     ['amount-high', 'Amount: high to low', (a, b) => amount(b) - amount(a)],
@@ -1075,62 +1307,122 @@ function sortsFor(type) {
 }
 
 function listView(type, event) {
-  const section = SECTIONS[type];
-  const sorts = sortsFor(type);
+  const section = words(event.id, type);
+  const sorts = sortsFor(type, event.id);
   const [sortKey, , compare] = sorts.find(x => x[0] === ui.sort) || sorts[0];
-  const all = S.records.filter(r => r.type === type && r.eventId === event.id)
+  const all = entriesOf(event.id, type)
     .sort((a, b) => (!!a.data.paid - !!b.data.paid) || compare(a, b) || added(b) - added(a)); // paid ones go last
   const arrange = h('select', { class: 'push', 'aria-label': 'Arrange by', title: 'Arrange by', onchange: e => { ui.sort = e.target.value; localStorage.setItem('sort', ui.sort); render(); } },
     sorts.map(([value, text]) => h('option', { value }, text)));
   arrange.value = sortKey;
-  const own = section.specs(event.id);
-  const specs = [
-    ...own.filter(sp => sp.name !== 'label' && sp.name !== 'notes'),
-    ...customSpecs(event.id, type),
-    ...(isPerson(type) ? paymentSpecs(type, event.id) : []),
-    ...own.filter(sp => sp.name === 'label' || sp.name === 'notes')
-  ];
+  const specs = shape(event.id, type, fieldList(event.id, type));
   // Worked-out numbers, which cannot be typed over.
-  const extras = isPerson(type) && all.some(r => paid(r.id) !== Calc.num((ownPayment(r.id) || { data: {} }).data.amount)) ? [['Total paid', paidColumn[1], 'num']] : [];
+  const extras = [
+    ...(isPerson(type) && all.some(r => paid(r.id) !== Calc.num((ownPayment(r.id) || { data: {} }).data.amount)) ? [['Total paid', paidColumn[1], 'num']] : []),
+    ...(event.id === KITS.id ? [['Stall', r => r.eventId === KITS.id ? '\u2014' : (events().find(e => e.id === r.eventId) || { data: {} }).data.name]] : [])
+  ];
   const holder = h('div', { class: 'card' });
   // In Classes an income's quantity is a number of children.
-  const columns = type === 'income' && event.id === CLASSES.id ? specs.map(sp => sp.name === 'quantity' ? { ...sp, head: 'Children' } : sp) : specs;
+  const columns = type === 'income' && event.id === CLASSES.id ? specs.map(sp => sp.name === 'quantity' && !sp.renamed ? { ...sp, head: 'Children' } : sp) : specs;
   const build = r => {
     const info = { r, labels: labelsIn(r), amount: isPerson(type) ? paid(r.id) : Calc.num(r.data.amount) };
-    if (type === 'topay') return { ...payRow(event.id, r, specs), ...info };
-    return { ...editableRow(type, event.id, r, columns, extras), ...info };
+    const x = type === 'topay' ? payRow(r.eventId, r, specs) : editableRow(type, r.eventId, r, columns, extras);
+    const handle = grip('row');
+    x.row.prepend(h('td', { class: 'grip' }, handle));
+    movable(x.row, handle, () => r.id, body => placeRows(orderIn(body)).catch(fail));
+    const counted = x.main.find(sp => sp.name === 'quantity' || sp.name === 'payQty');
+    if (counted) info.quantity = String(entryValues({ ...r.data, id: r.id })(counted.name) ?? '').trim();
+    return { ...x, ...info };
+  };
+  // Puts the dragged rows in their new order, in the places those rows had among all of them.
+  const placeRows = async ids => {
+    const queue = [...ids];
+    const order = all.map(r => ids.includes(r.id) ? queue.shift() : r.id);
+    if (order.join() === all.map(r => r.id).join()) return;
+    const key = orderKey(event.id);
+    for (const [place, id] of order.entries()) {
+      const r = all.find(x => x.id === id);
+      if (r.data[key] === place) continue;
+      // A row that stands for a sale keeps its place on the sale.
+      const real = r.sale || r;
+      await window.api.put({ id: real.id, type: real.type, eventId: real.eventId,
+        data: { ...real.data, added: added(real), [r.sale ? (key === 'order' ? 'buyerOrder' : 'buyerKitsOrder') : key]: place } });
+    }
+    ui.sort = 'mine';
+    localStorage.setItem('sort', 'mine');
+    await refresh();
   };
   const rows = all.map(build);
-  const tableOf = list => table([...(type === 'topay' ? [['Paid?', 'tick']] : []), ...list[0].main.map(sp => [sp.head || sp.label.split(' (')[0], `col-${sp.name}${sp.kind === 'number' ? ' num' : ''}`]), ...extras.map(c => [c[0], c[2]]), ['']], list.map(x => x.row));
+  // Over the quantity column: what it adds up to, and how many rows have no number to add.
+  const quantityTotal = list => {
+    const numbers = list.map(x => x.quantity).filter(q => q !== '' && Number.isFinite(Number(q))).map(Number);
+    if (!numbers.length) return '';
+    const empty = list.length - numbers.length;
+    return `Total ${Math.round(numbers.reduce((sum, q) => sum + q, 0) * 100) / 100}${empty ? ` (${empty} empty)` : ''}`;
+  };
+  const tableOf = list => {
+    const heads = [['', 'grip'], ...(type === 'topay' ? [['Paid?', 'tick']] : []), ...list[0].main.map(sp => [sp.head || sp.label.split(' (')[0], `col-${sp.name}${sp.kind === 'number' ? ' num' : ''}`]), ...extras.map(c => [c[0], c[2]]), ['']];
+    // A customer who paid more than once has a "Total paid" column, and the total goes over that one.
+    const totalPaidAt = heads.findIndex(([name]) => name === 'Total paid');
+    const amountAt = totalPaidAt >= 0 ? totalPaidAt : heads.findIndex(([, cls]) => /^col-(amount|payAmount)\b/.test(cls || ''));
+    // Under "To pay" only what is still unpaid is added up.
+    const amounts = type === 'topay' ? `Unpaid ${total(list.filter(x => !x.r.data.paid))}` : `Total ${total(list)}`;
+    const above = heads.map(([, cls], i) => i === amountAt ? amounts : /^col-(quantity|payQty)\b/.test(cls || '') ? quantityTotal(list) : '');
+    return table(heads, list.map(x => x.row), above.some(Boolean) && above);
+  };
+  const count = list => `${list.length} ${list.length === 1 ? 'row' : 'rows'}`;
   const total = list => money(list.reduce((sum, x) => sum + x.amount, 0));
-  const addNew = preset => editEntry(type, event.id, type === 'income' && event.id === CLASSES.id
-    ? { ...preset, labels: [...new Set(['Class fee', ...(preset.labels || [])])] } : preset);
-  // "By label": a block for each label in use, A to Z, then the entries with none. An entry with two
-  // labels is in both, so each block gets rows of its own.
-  const byLabel = list => [...labelsOf(), ''].map(label => {
-    const mine = list.filter(x => label ? x.labels.includes(label) : !x.labels.length);
-    if (!mine.length) return null;
-    const name = label ? paint(h('span', { class: 'tag' }, label), colorOf(label)) : h('span', { class: 'tag' }, 'No label');
-    return h('div', { class: 'group' },
-      h('div', { class: 'bar' }, h('h3', {}, name, ` ${mine.length} · ${total(mine)}`),
-        label && h('button', { class: 'small ghost', onclick: () => addNew({ labels: [label] }) }, `+ Add here`)),
-      tableOf(mine.map(x => build(x.r))));
-  }).filter(Boolean);
-  const grouped = () => ui.view === 'label';
+  // What a new entry from this tab starts labelled with.
+  const starts = event.id === CLASSES.id && type === 'income' ? 'Class fee' : event.id === KITS.id && type !== 'buyer' ? 'Kits' : '';
+  const addNew = (preset = {}) => editEntry(type, event.id, starts ? { ...preset, labels: [...new Set([starts, ...(preset.labels || [])])] } : preset);
+  // "View by": a section for each value of one field, then the entries with nothing in it. An entry with
+  // two labels is in both, so each section gets rows of its own.
+  const viewable = specs.filter(sp => viewOn(event.id, type, sp) && (sp.name !== 'group' || sp.options.length)).sort((a, b) => (b.name === 'label') - (a.name === 'label'));
+  const by = viewable.find(sp => sp.name === ui.view);
+  const viewName = sp => sp.name === 'label' && !sp.renamed ? 'label' : headOf(sp);
+  const valuesOf = x => by.name === 'label' ? x.labels
+    : [String(entryValues({ ...x.r.data, id: x.r.id })(by.name) ?? '').trim()].filter(Boolean);
+  const keyOf = v => by.name === 'label' ? v : v.toLowerCase();
+  const gone = new Map(); // hidden sections that have entries, as key to name
+  const sectionsOf = list => {
+    gone.clear();
+    const found = new Map();
+    for (const v of list.flatMap(valuesOf)) if (!found.has(keyOf(v))) found.set(keyOf(v), v);
+    // Labels and dropdowns keep the order they were put in; dates go newest first; words A to Z.
+    const order = by.name === 'label' ? labelsOf() : by.options || [];
+    const rank = v => order.includes(v) ? order.indexOf(v) : order.length;
+    const values = [...found.values()].sort((a, b) => rank(a) - rank(b) || (by.kind === 'date' ? byText(b, a) : byText(a, b)));
+    return [...values, ''].map(value => {
+      const mine = list.filter(x => value ? valuesOf(x).some(v => keyOf(v) === keyOf(value)) : !valuesOf(x).length);
+      if (!mine.length) return null;
+      const text = value ? (by.kind === 'date' ? niceDate(value) : value) : `No ${viewName(by).toLowerCase()}`;
+      const name = h('span', { class: 'tag' }, text);
+      const key = `${event.id}|${by.name}|${keyOf(value)}`;
+      if (hiddenKeys().includes(key)) { gone.set(key, text); return null; }
+      if (value && by.name === 'label') paint(name, colorOf(value));
+      const preset = by.name === 'label' ? { labels: [value] } : by.custom ? { custom: { [by.name.slice(2)]: value } } : { [by.name]: value };
+      return h('div', { class: 'group' },
+        h('div', { class: 'bar' }, h('h3', {}, name, ` ${count(mine)} · ${total(mine)}`),
+          value && h('button', { class: 'small ghost', onclick: () => addNew(preset) }, `+ Add here`),
+          hideButton(key, text)),
+        tableOf(mine.map(x => build(x.r))));
+    }).filter(Boolean);
+  };
   const draw = () => {
     const q = ui.search.toLowerCase();
     const shown = rows.filter(x => !q || x.text.includes(q));
-    holder.className = grouped() && shown.length ? '' : 'card';
+    holder.className = by && shown.length ? '' : 'card';
     holder.replaceChildren(...(shown.length
-      ? (grouped() ? byLabel(shown).map(g => h('div', { class: 'card' }, g)) : [tableOf(shown)])
+      ? (by ? [...sectionsOf(shown).map(g => h('div', { class: 'card' }, g)), hiddenBar([...gone])].filter(Boolean) : [h('p', { class: 'count' }, type === 'topay' ? count(shown) : `${count(shown)} · ${total(shown)}`), tableOf(shown)])
       : [h('p', { class: 'empty' }, all.length ? 'Nothing matches your search.' : `No ${section.tab} yet. Press "+ Add ${section.one}".`)]));
   };
-  const views = h('span', { class: 'views', role: 'group', 'aria-label': 'View' }, [['', 'All together'], ['label', 'By label']].map(([value, text]) =>
-    h('button', { type: 'button', class: ui.view === value ? 'chip on' : 'chip', 'aria-pressed': String(ui.view === value),
+  const choices = [['', 'All together'], ...viewable.map(sp => [sp.name, `By ${viewName(sp)}`])];
+  const views = viewable.length > 0 && h('span', { class: 'views', role: 'group', 'aria-label': 'View' }, choices.map(([value, text]) =>
+    h('button', { type: 'button', class: (by ? by.name : '') === value ? 'chip on' : 'chip', 'aria-pressed': String((by ? by.name : '') === value),
       onclick: () => { ui.view = value; localStorage.setItem('view', value); render(); } }, text)));
   draw();
   return [h('div', { class: 'bar' },
-    h('button', { class: 'primary', onclick: () => editEntry(type, event.id, type === 'income' && event.id === CLASSES.id ? { labels: ['Class fee'] } : {}) }, `+ Add ${section.one}`),
+    h('button', { class: 'primary', onclick: () => addNew() }, `+ Add ${section.one}`),
     views,
     arrange,
     h('input', { id: 'search', placeholder: 'Search', value: ui.search, oninput: e => { ui.search = e.target.value; draw(); } })),
@@ -1138,23 +1430,63 @@ function listView(type, event) {
 }
 
 function eventView(event) {
-  const s = Calc.stats(S.records, [event.id]);
-  const fixed = event.id === CLASSES.id; // cannot be renamed or deleted
+  // Kits adds up what it shows.
+  const s = event.id === KITS.id
+    ? Calc.stats(['income', 'expense'].flatMap(t => entriesOf(KITS.id, t)).map(r => ({ ...r, eventId: KITS.id })), [KITS.id])
+    : Calc.stats(S.records, [event.id]);
+  const fixed = event.id === CLASSES.id || event.id === KITS.id; // cannot be renamed or deleted
+  const first = sectionsFor(event.id)[0];
   const tools = h('div', { class: 'bar tools' },
-    h('button', { class: 'push', onclick: () => editFields(event.id, ui.section === 'dashboard' ? 'expense' : ui.section) }, 'Your fields'),
+    h('button', { class: 'push', onclick: () => editFields(event.id, ui.section === 'dashboard' ? first : ui.section) }, 'Your fields'),
     h('button', { onclick: () => editLabels() }, 'Edit labels'),
-    h('button', { onclick: () => openImport(event.id) }, 'Import'),
+    event.id !== KITS.id && h('button', { onclick: () => openImport(event.id) }, 'Import'),
     h('button', { onclick: () => openExport([event.id], event.data.name) }, 'Export'),
     !fixed && h('button', { class: 'ghost', onclick: () => editEvent(event) }, 'Rename'),
     !fixed && h('button', { class: 'ghost danger', onclick: () => confirmBox(`Delete "${event.data.name}"?`, 'All its expenses, income and customers will be deleted on both laptops.', async () => { await window.api.remove(event.id); ui.tab = 'overview'; }) }, 'Delete'));
-  const names = { dashboard: 'Dashboard', expense: 'Expenses', topay: 'To pay', income: 'Income', buyer: 'Kit buyers', student: 'Class students' };
-  const bar = h('div', { class: 'bar' },
-    ['dashboard', ...sectionsFor(event.id)].map(k =>
-      h('button', { class: 'chip' + (ui.section === k ? ' on' : ''), onclick: () => { ui.section = k; ui.search = ''; render(); } }, names[k])));
+  const names = { dashboard: 'Dashboard', expense: 'Expenses', topay: 'To pay', income: 'Income', buyer: 'Kit buyers', student: 'Class students',
+    ...(event.id === KITS.id ? { income: 'Sales', buyer: 'Buyers', expense: 'Costs' } : {}) };
+  const placed = override(event.id, 'sections', '_order').names || [];
+  const rank = k => placed.includes(k) ? placed.indexOf(k) : placed.length;
+  const sections = ['dashboard', ...sectionsFor(event.id)].sort((a, b) => rank(a) - rank(b));
+  const placeSections = parent => {
+    const order = orderIn(parent);
+    if (order.join() === sections.join()) return;
+    window.api.put({ id: builtinId(event.id, 'sections', '_order'), type: 'field', eventId: event.id, data: { section: 'sections', builtin: '_order', names: order } })
+      .then(refresh).catch(fail);
+  };
+  const bar = h('div', { class: 'bar' }, sections.map(k => {
+    const handle = h('span', { class: 'handle', 'aria-hidden': 'true', title: 'Hold and drag to move' }, '\u283F');
+    const chip = h('button', { class: 'chip' + (ui.section === k ? ' on' : ''), 'aria-label': names[k], onclick: () => { ui.section = k; ui.search = ''; render(); } }, handle, names[k]);
+    return movable(chip, handle, () => k, placeSections, true);
+  }));
   if (ui.section !== 'dashboard') return [tools, bar, ...listView(ui.section, event)];
-  return [tools, bar, tiles(s),
+  const sides = event.id === KITS.id ? ['Sales', 'Costs'] : ['Income', 'Expenses'];
+  const versus = `${sides[0]} vs ${sides[1].toLowerCase()}`;
+  // Each dropdown (a list of kits, say) can narrow the dashboard to one of its names, and is compared name by name.
+  const groupDim = { id: 'group', data: { label: groupSpec().label }, names: groupNames(), of: r => r.data.group || '' };
+  const added = [...new Map(['income', 'expense'].flatMap(t => customFields(event.id, t)).filter(f => f.data.kind === 'dropdown').map(f => [f.id, f])).values()]
+    .map(f => ({ id: f.id, data: f.data, names: optionsOf(f), of: r => (r.data.custom || {})[f.id] || '' }));
+  const dropdowns = [groupDim, ...added].filter(d => d.names.length);
+  const picked = dropdowns.find(f => ui.pick && f.id === ui.pick.field && f.names.includes(ui.pick.value));
+  const only = list => picked ? list.filter(r => picked.of(r) === ui.pick.value) : list;
+  const seen = picked ? Calc.stats([...only(s.income), ...only(s.expenses)].map(r => ({ ...r, eventId: 'picked' })), ['picked']) : s;
+  const choose = (text, pick, on) => h('button', { class: on ? 'chip small on' : 'chip small', 'aria-pressed': String(on), onclick: () => { ui.pick = pick; render(); } }, text);
+  const filters = dropdowns.map(f => h('div', { class: 'bar' }, h('span', { class: 'hint' }, `${f.data.label}:`),
+    choose('All', null, !picked), f.names.map(value => choose(value, { field: f.id, value }, picked === f && ui.pick.value === value))));
+  if (!filters.length && event.id === KITS.id) {
+    filters.push(h('p', { class: 'hint' }, 'To see one kit at a time, add your kit names under Groups in "Your fields".'));
+  }
+  const byName = f => ['', ...f.names].map(value => {
+    const total = list => Math.round(list.filter(r => f.of(r) === value).reduce((t, r) => t + Calc.num(r.data.amount), 0) * 100) / 100;
+    return [value || `No ${f.data.label.toLowerCase()}`, total(s.expenses), total(s.income)];
+  }).filter(row => row[1] || row[2]).sort((a, b) => a[0].startsWith('No ') - b[0].startsWith('No '));
+  return [tools, bar, ...filters, tiles(seen, false, sides),
     h('div', { class: 'cards' },
-      chart('By label', labelRows(s), true))];
+      chart(versus, seen.spent || seen.received ? [[picked ? ui.pick.value : 'Total', seen.spent, seen.received]] : [], true, '', sides),
+      monthChart(seen, sides)),
+    h('div', { class: 'cards' },
+      !picked && dropdowns.map(f => chart(`${versus} by ${f.data.label}`, byName(f), true, '', sides,
+        text => `${event.id}|${f.id === 'group' ? 'group' : 'c_' + f.id}|${text === `No ${f.data.label.toLowerCase()}` ? '' : text.toLowerCase()}`)))];
 }
 
 // A new version downloads by itself; this says how far it has got.
@@ -1187,7 +1519,24 @@ function render() {
   const event = events().find(e => e.id === ui.tab);
   if (!event) ui.tab = 'overview';
   const tab = (id, label) => h('button', { class: ui.tab === id ? 'on' : '', title: label, onclick: () => { ui.tab = id; ui.section = 'dashboard'; ui.search = ''; render(); } }, label);
-  $('#tabs').replaceChildren(tab('overview', 'Overview'), ...events().map(e => tab(e.id, e.data.name)), h('button', { onclick: () => editEvent() }, '+ New'));
+  // The stalls' tabs can be dragged into another order.
+  const placeStalls = async ids => {
+    if (ids.join() === stalls().map(e => e.id).join()) return;
+    for (const [order, id] of ids.entries()) {
+      const e = S.records.find(r => r.id === id);
+      await window.api.put({ id, type: 'event', data: { ...e.data, order } });
+    }
+    await refresh();
+  };
+  const stallTab = e => {
+    const handle = h('span', { class: 'handle', 'aria-hidden': 'true', title: 'Hold and drag to move' }, '\u283F');
+    const button = tab(e.id, e.data.name);
+    button.setAttribute('aria-label', e.data.name);
+    button.prepend(handle);
+    return movable(button, handle, () => e.id, nav => placeStalls(orderIn(nav)).catch(fail), true);
+  };
+  $('#tabs').replaceChildren(tab('overview', 'Overview'), tab(CLASSES.id, CLASSES.data.name), tab(KITS.id, KITS.data.name), ...stalls().map(stallTab),
+    h('button', { onclick: () => editEvent() }, '+ New'));
   const focused = document.activeElement && document.activeElement.id === 'search';
   $('#view').replaceChildren(...(event ? eventView(event) : overview()).filter(Boolean));
   if (focused && $('#search')) $('#search').focus();
