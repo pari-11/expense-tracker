@@ -2,7 +2,7 @@
   "name": "stall-camp-tracker",
   "version": "1.0.0",
   "description": "Expenses, income and kits for stalls and summer camps",
-  "author": "Expense Tracker",
+  "author": "TrackWise",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -12,7 +12,7 @@
   },
   "build": {
     "appId": "local.stallcamp.tracker",
-    "productName": "Expense Tracker",
+    "productName": "TrackWise",
     "files": [
       "main.js",
       "preload.js",
@@ -20,13 +20,12 @@
       "renderer/**"
     ],
     "win": {
-      "target": "nsis",
-      "signAndEditExecutable": false
+      "target": "nsis"
     },
     "nsis": {
       "oneClick": true,
       "createDesktopShortcut": true,
-      "artifactName": "ExpenseTracker-Setup-${version}.${ext}"
+      "artifactName": "TrackWise-Setup-${version}.${ext}"
     },
     "publish": {
       "provider": "github",

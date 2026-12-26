@@ -153,7 +153,7 @@ app.whenReady().then(() => {
     }
   });
   ipcMain.handle('template', async () => {
-    const filePath = await askWhere('Expense Tracker import template', excel);
+    const filePath = await askWhere('TrackWise import template', excel);
     if (filePath) await templateBook().xlsx.writeFile(filePath);
     return filePath || null;
   });
@@ -186,7 +186,8 @@ app.whenReady().then(() => {
 
   Menu.setApplicationMenu(null);
   win = new BrowserWindow({
-    width: 1200, height: 800, minWidth: 800, minHeight: 560, title: 'Data Tracker & Expense Manager', backgroundColor: '#f8f2e4',
+    width: 1200, height: 800, minWidth: 800, minHeight: 560, title: 'TrackWise', backgroundColor: '#f8f2e4',
+    icon: path.join(__dirname, 'renderer', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js') }
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

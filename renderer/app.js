@@ -529,7 +529,7 @@ function showWelcome() {
     close();
     if (S.status.state === 'error') toast(S.status.message);
   } },
-    h('h2', {}, 'Welcome'),
+    h('img', { src: 'logo.png', alt: 'TrackWise, expense and data tracker' }),
     h('p', {}, 'Sign in to share your entries between laptops.'),
     boxes.length > 0 && h('p', { class: 'hint' }, 'First time on this laptop: fill in these three, then sign in.'),
     boxes,

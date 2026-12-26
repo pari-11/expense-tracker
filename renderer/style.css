@@ -7,9 +7,10 @@
 * { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 "Segoe UI", system-ui, sans-serif; }
 
-header { display:flex; align-items:center; gap:14px; padding:14px 24px 10px; background:var(--accent); color:#fdf8ea; }
-header h1 { font-size:20px; font-weight:700; margin:0 auto 0 0; }
-#status { font-size:13px; background:rgba(255,255,255,.14); border-radius:99px; padding:4px 12px; }
+header { display:flex; align-items:center; gap:14px; padding:10px 24px; background:#fef8f1; }
+header h1 { margin:0 auto 0 0; line-height:0; }
+header h1 img { height:44px; }
+#status { font-size:13px; background:var(--tint); color:var(--accent); border-radius:99px; padding:4px 12px; }
 
 button, input, select, textarea { font:inherit; color:inherit; border:1px solid var(--line); border-radius:9px; background:var(--card); padding:7px 13px; }
 button { cursor:pointer; transition:background .12s, border-color .12s; }
@@ -22,14 +23,13 @@ button.ghost:hover { background:var(--tint); border-color:transparent; }
 button.danger { color:var(--bad); }
 button.danger:hover { background:#fbebe8; border-color:var(--bad); }
 button.small { padding:2px 9px; font-size:13px; }
-header button { background:transparent; border-color:rgba(255,255,255,.45); color:#fdf8ea; }
-header button:hover { background:rgba(255,255,255,.14); border-color:#fff; }
+header button:hover { background:var(--tint); }
 
 nav { display:flex; flex-wrap:wrap; gap:4px; padding:4px 24px 0; background:var(--accent); }
 nav button { border:0; border-radius:10px 10px 0 0; background:transparent; color:#dbe4f5; padding:8px 16px; }
 nav button:hover { background:rgba(255,255,255,.14); }
 nav button.on, nav button.on:hover { background:var(--bg); color:var(--accent); font-weight:600; }
-nav :focus-visible, header :focus-visible { outline-color:#fff; }
+nav :focus-visible { outline-color:#fff; }
 
 main { padding:22px 24px; max-width:1500px; margin:0 auto; }
 .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:16px; }
@@ -154,7 +154,7 @@ hr { border:0; border-top:1px solid var(--line); margin:18px 0; }
 body.welcoming header, body.welcoming nav, body.welcoming main { display:none; }
 #welcome:not([hidden]) { min-height:100vh; display:flex; align-items:center; justify-content:center; padding:24px; background:var(--accent); }
 #welcome form { width:420px; text-align:center; padding:28px; }
-#welcome h2 { font-size:22px; }
+#welcome img { width:100%; margin-bottom:6px; }
 #welcome label { text-align:left; }
 #welcome button { width:100%; margin-top:6px; padding:10px; }
 
